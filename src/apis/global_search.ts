@@ -2,13 +2,21 @@ import { httpRequest, ProviderBlockedError } from "@utils/http";
 import { Book } from "@models/book.model";
 import { BookSearchPluginSettings } from "@settings/settings";
 import { GLOBAL_SEARCH_SOURCE_LABELS } from "@src/constants";
-import { factoryServiceProvider } from "@apis/base_api";
+import { factoryServiceProvider, resolveLocale } from "@apis/base_api";
 import { GoogleBooksApi } from "@apis/google_books_api";
 import { OpenLibraryApi } from "@apis/open_library_api";
 import { GoodreadsApi } from "@apis/goodreads_api";
 import { StoryGraphApi, storyGraphLogin } from "@apis/storygraph_api";
 import { HardcoverApi } from "@apis/hardcover_api";
 import { LibraryThingApi } from "@apis/librarything_api";
+import { AppleBooksApi } from "@apis/apple_books_api";
+import {
+  catalogueForIsbn,
+  chosenCatalogue,
+  LibraryCatalogueApi,
+} from "@apis/library_catalogue_api";
+import { WikidataApi } from "@apis/wikidata_api";
+import { mayHaveIsbn, TodosTusLibrosApi } from "@apis/todostuslibros_api";
 import { scoreBookCandidate } from "@utils/edition_score";
 import { samePerson } from "@utils/contributors";
 import { pickSameEdition, sameTitle } from "@utils/editions";
@@ -251,6 +259,23 @@ export async function globalSearch(
   // but it stays listed so it appears alongside the other sources.
   providers.push("hardcover");
   providers.push("librarything");
+  if (settings.useAppleBooks) providers.push("apple");
+  // Todos tus libros is read by ISBN only.
+  if (settings.useTodosTusLibros && mayHaveIsbn(query)) {
+    providers.push("todostuslibros");
+  }
+  if (settings.useLibraryCatalogues) {
+    // An ISBN goes to the catalogue of its country, if it has one; words to
+    // the catalogue chosen for titles.
+    const queryIsbn = normalizeIsbn(query);
+    const catalogue = queryIsbn
+      ? catalogueForIsbn(queryIsbn)
+      : chosenCatalogue(
+          settings.libraryCatalogue,
+          resolveLocale(settings.localePreference),
+        );
+    if (catalogue) providers.push(catalogue);
+  }
 
   onProgress?.("Searching all sources...");
 
@@ -357,7 +382,8 @@ export function groupByWork(results: BookWithSource[]): BookWithSource[] {
     book: BookWithSource,
   ): [string, BookWithSource | undefined] => {
     const title = foldText(book.title);
-    const author = foldText(book.author);
+    // "J.K. Rowling", "J. K. Rowling" and "JK Rowling" are one author.
+    const author = foldText(book.author).replace(/[.\s]+/g, "");
     if (author) {
       const key = `${title}|${author}`;
       return [key, workMap.get(key)];
@@ -400,7 +426,13 @@ export function groupByWork(results: BookWithSource[]): BookWithSource[] {
       // only lends its source: LibraryThing's ISBN is one of a work's sample,
       // not an edition it found, and as a choice in the edition picker its
       // blank author would replace the book's.
-      if (foldText(book.author) && (book.isbn13 || book.isbn10)) {
+      // Apple Books' results are ebooks of the book, not editions to choose
+      // between; joining a row, they too lend only their source.
+      if (
+        foldText(book.author) &&
+        (book.isbn13 || book.isbn10) &&
+        book._sourceIds[0] !== "apple"
+      ) {
         if (!existing._editions) existing._editions = [];
         const isNewEdition = !existing._editions.some(
           (e) =>
@@ -572,6 +604,42 @@ export async function enrichBookByISBN(
       onProgress?.("Goodreads — no results");
     }
   }
+
+  // ── Sources that only fill gaps, started now to run alongside Step 4 ─────
+  // The national library of the ISBN's country (the exact edition), Wikidata
+  // (the work) and Apple Books (the ebook). They fill only what the other
+  // sources leave empty, or what Search & merging puts them first for.
+  const locale = resolveLocale(settings.localePreference);
+  const catalogue = settings.useLibraryCatalogues ? catalogueForIsbn(isbn) : "";
+  const catalogueRecord: Promise<Book | null> =
+    catalogue && catalogue !== primarySourceId
+      ? Promise.race([
+          new LibraryCatalogueApi(catalogue).findEdition(isbn),
+          timeoutReject<Book | null>(10000, catalogue),
+        ]).catch((): Book | null => null)
+      : Promise.resolve<Book | null>(null);
+  const wikidataWork: Promise<Book | null> = settings.useWikidata
+    ? Promise.race([
+        new WikidataApi(locale).findWork(book),
+        timeoutReject<Book | null>(12000, "wikidata"),
+      ]).catch((): Book | null => null)
+    : Promise.resolve<Book | null>(null);
+  const bookshopPage: Promise<Book | null> =
+    settings.useTodosTusLibros &&
+    primarySourceId !== "todostuslibros" &&
+    mayHaveIsbn(isbn)
+      ? Promise.race([
+          new TodosTusLibrosApi().findEdition(isbn),
+          timeoutReject<Book | null>(10000, "todostuslibros"),
+        ]).catch((): Book | null => null)
+      : Promise.resolve<Book | null>(null);
+  const appleEbook: Promise<Book | null> =
+    settings.useAppleBooks && primarySourceId !== "apple"
+      ? Promise.race([
+          new AppleBooksApi(locale).findEbook(book, isbn),
+          timeoutReject<Book | null>(10000, "apple"),
+        ]).catch((): Book | null => null)
+      : Promise.resolve<Book | null>(null);
 
   // ── Step 4: Secondary sources in parallel ─────────────────────────────────
   onProgress?.("Enriching from secondary sources...");
@@ -786,6 +854,116 @@ export async function enrichBookByISBN(
     }
   }
 
+  // ── Step 8: Wikidata, the national library and Apple Books ───────────────
+  const [libraryBook, workBook, shopBook, ebook] = await Promise.all([
+    catalogueRecord,
+    wikidataWork,
+    bookshopPage,
+    appleEbook,
+  ]);
+  const prefers = (field: keyof Book, id: string) =>
+    settings.fieldSourcePreferences?.[field as string]?.[0] === id;
+  // A field a source may fill: one it is preferred for, or one the note
+  // lacks and no source before it has filled (two would disagree and open
+  // the conflict window over a gap).
+  const claimed = new Set<string>(
+    passiveSecondaries.flatMap((passive) =>
+      (Object.keys(passive) as Array<keyof Book>).filter(
+        (field) => !mergedBook[field] && hasValue(passive[field]),
+      ),
+    ),
+  );
+  const fill = <K extends keyof Book>(
+    field: K,
+    id: string,
+    from: Book,
+  ): Book[K] | undefined => {
+    if (prefers(field, id)) return from[field];
+    if (hasValue(mergedBook[field]) || claimed.has(field)) return undefined;
+    if (hasValue(from[field])) claimed.add(field);
+    return from[field];
+  };
+  const asMerged = {
+    title: mergedBook.title,
+    author: mergedBook.author,
+    authors: mergedBook.authors || [],
+    coverUrl: "",
+    link: mergedBook.link,
+  };
+  // Wikidata comes before the catalogue: both know the original title, and
+  // Wikidata writes it as published rather than in a catalogue's lower case.
+  if (workBook) {
+    onProgress?.("Wikidata ✓");
+    passiveSecondaries.push({
+      ...asMerged,
+      originalTitle: workBook.originalTitle,
+      originalLanguage: workBook.originalLanguage,
+      firstPublishDate: workBook.firstPublishDate,
+      series: workBook.series,
+      seriesNumber: workBook.seriesNumber,
+      characters: workBook.characters,
+      places: workBook.places,
+      categories: fill("categories", "wikidata", workBook),
+      _sourceIds: ["wikidata"],
+      _sourceLabels: ["Wikidata"],
+    });
+  }
+  if (libraryBook && catalogue) {
+    const label = GLOBAL_SEARCH_SOURCE_LABELS[catalogue] || catalogue;
+    onProgress?.(`${label} ✓`);
+    passiveSecondaries.push({
+      ...asMerged,
+      translator: libraryBook.translator,
+      narrator: libraryBook.narrator,
+      originalTitle: libraryBook.originalTitle,
+      originalLanguage: libraryBook.originalLanguage,
+      language: libraryBook.language,
+      subtitle: fill("subtitle", catalogue, libraryBook),
+      publisher: fill("publisher", catalogue, libraryBook),
+      publishDate: fill("publishDate", catalogue, libraryBook),
+      totalPage: fill("totalPage", catalogue, libraryBook),
+      categories: fill("categories", catalogue, libraryBook),
+      description: fill("description", catalogue, libraryBook),
+      isbn10: fill("isbn10", catalogue, libraryBook),
+      _sourceIds: [catalogue],
+      _sourceLabels: [label],
+    });
+  }
+  // Todos tus libros: the publisher's Spanish synopsis among others, never
+  // its covers (watermarked). It comes before Apple Books, whose description
+  // is the ebook's.
+  if (shopBook) {
+    onProgress?.("Todos tus libros ✓");
+    passiveSecondaries.push({
+      ...asMerged,
+      translator: shopBook.translator,
+      language: shopBook.language,
+      originalLanguage: shopBook.originalLanguage,
+      series: shopBook.series,
+      seriesNumber: shopBook.seriesNumber,
+      description: fill("description", "todostuslibros", shopBook),
+      publisher: fill("publisher", "todostuslibros", shopBook),
+      publishDate: fill("publishDate", "todostuslibros", shopBook),
+      totalPage: fill("totalPage", "todostuslibros", shopBook),
+      categories: fill("categories", "todostuslibros", shopBook),
+      format: fill("format", "todostuslibros", shopBook),
+      isbn10: fill("isbn10", "todostuslibros", shopBook),
+      _sourceIds: ["todostuslibros"],
+      _sourceLabels: ["Todos tus libros"],
+    });
+  }
+  if (ebook) {
+    onProgress?.("Apple Books ✓");
+    passiveSecondaries.push({
+      ...asMerged,
+      coverUrl: fill("coverUrl", "apple", ebook) || "",
+      description: fill("description", "apple", ebook),
+      categories: fill("categories", "apple", ebook),
+      _sourceIds: ["apple"],
+      _sourceLabels: ["Apple Books"],
+    });
+  }
+
   if (passiveSecondaries.length > 0) {
     const passiveMerge = mergeWithConflicts(
       mergedBook,
@@ -807,6 +985,14 @@ export async function enrichBookByISBN(
     sources: [...new Set([primarySourceLabel, ...contributingSources])],
     conflicts,
   };
+}
+
+/** Whether a field holds something (an empty string or list does not). */
+function hasValue(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  return true;
 }
 
 /** A language's name as a two-letter code ("English" → "en"), or "". */

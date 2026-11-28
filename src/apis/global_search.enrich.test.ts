@@ -4,7 +4,10 @@ jest.mock("@settings/settings", () => ({
     camelCase: "Camel Case",
   },
 }));
-jest.mock("@apis/base_api", () => ({ factoryServiceProvider: jest.fn() }));
+jest.mock("@apis/base_api", () => ({
+  factoryServiceProvider: jest.fn(),
+  resolveLocale: () => "en",
+}));
 jest.mock("@apis/goodreads_api", () => ({ GoodreadsApi: jest.fn() }));
 jest.mock("@apis/google_books_api", () => ({ GoogleBooksApi: jest.fn() }));
 jest.mock("@apis/open_library_api", () => ({ OpenLibraryApi: jest.fn() }));

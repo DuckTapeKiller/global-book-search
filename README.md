@@ -3,7 +3,7 @@
 <h1 align="center">Global Book Search</h1>
 
 <p align="center">
-  <strong>Book notes for Obsidian, built from the best of Goodreads, StoryGraph, Google Books, Open Library, Hardcover, LibraryThing and your own Calibre library.</strong>
+  <strong>Book notes for Obsidian, built from the best of Goodreads, StoryGraph, Google Books, Open Library, Hardcover, LibraryThing, Apple Books, national libraries, Todos tus libros, Wikidata and your own Calibre library.</strong>
 </p>
 
 <p align="center">
@@ -38,8 +38,8 @@ Search one source or all of them at once, pick the book, and get a note with its
 
 ## Highlights
 
-- **Every major book source in one search.** Goodreads, StoryGraph, Google Books, Open Library, Hardcover and LibraryThing, with the results grouped by book and labelled by source.
-- **Fills the gaps for you.** Once you pick a book, the plugin looks it up by ISBN in the other sources and fills in whatever the first one was missing.
+- **Every major book source in one search.** Goodreads, StoryGraph, Google Books, Open Library, Hardcover, LibraryThing and Apple Books, the national libraries of Spain, France and Germany, and Todos tus libros, with the results grouped by book and labelled by source.
+- **Fills the gaps for you.** Once you pick a book, the plugin looks it up by ISBN in the other sources and fills in whatever the first one was missing: a translator from the national library, a Spanish synopsis from Todos tus libros, the original title, series, characters and places from Wikidata.
 - **Your template, your language.** Ready-made frontmatter in 16 languages, a page of switches to choose and order the properties, or your own template file, with Templater support.
 - **Series, translators and editions.** `{{series}}`, `{{seriesNumber}}` and a `[[wikilink]]` to the series; translators from StoryGraph and Goodreads; an edition picker when a book has several ISBNs.
 - **No duplicates.** Before creating a note it checks your notes folder by ISBN and by file name, and offers to open or update the note you already have.
@@ -53,7 +53,7 @@ Search one source or all of them at once, pick the book, and get a note with its
 2. Open **Settings → Global Book Search → Notes** and choose the folder for book notes and a frontmatter **Language**.
 3. Click the book icon in the ribbon, or run **Global search (all sources)** from the command palette, type a title or ISBN and pick a result.
 
-Goodreads and Open Library work straight away. For the other sources, see [Sources](#sources): each needs a key or a login that takes a minute or two to set up, and the settings explain every step.
+Goodreads, Open Library, Apple Books, the national libraries, Todos tus libros and Wikidata work straight away. For the other sources, see [Sources](#sources): each needs a key or a login that takes a minute or two to set up, and the settings explain every step.
 
 ## Sources
 
@@ -65,9 +65,13 @@ Goodreads and Open Library work straight away. For the other sources, see [Sourc
 | **StoryGraph** | Your StoryGraph login | The exact edition you pick, with its series, translators, full description, moods, pace and content warnings. |
 | **Hardcover** | A personal API token | The exact edition an ISBN names, with its translators, narrators, language and format; editions in your language when you search by title; readers' content warnings. |
 | **LibraryThing** | A free API token | Common Knowledge: characters, places, first words, dedications and more. |
+| **Apple Books** | None | The ebooks in your country's Apple Books store: a publisher's description, genres in your language and a large cover. |
+| **National libraries** (BNE, BnF, DNB) | None | The record of each edition published in Spain, France or Germany: translator, original title and language, publisher, date and pages. A search by ISBN goes to the library of the ISBN's country; a search by title to the one chosen under **Sources**. |
+| **Todos tus libros** | None; searched by ISBN only | The books on sale in Spanish bookshops: the publisher's Spanish synopsis, translator, binding, page count and categories. Its covers carry a watermark, so the plugin never uses them. |
+| **Wikidata** | None | Facts about the work, in your language: original title and language, first publication, genres, series, characters and places. Used by global search only. |
 | **Calibre** | Calibre's content server | Your own library, searched or browsed. |
 
-Fable and the Library of Congress can also supply a few fields; they are used only for the fields where you choose them under **Search & merging**.
+In a global search, Apple Books, the national library, Todos tus libros and Wikidata fill only what the other sources leave empty, unless you put them first for a field under **Search & merging**, and each can be switched off under **Sources**. Fable and the Library of Congress can also supply a few fields; they are used only for the fields where you choose them under **Search & merging**.
 
 ### What each source provides
 
@@ -93,6 +97,13 @@ Every note starts from the same default set of values: title, authors, translato
 | `{{firstWords}}`, `{{lastWords}}`, `{{quotes}}`, `{{dedication}}`, `{{events}}`, `{{blurbers}}`, `{{relatedMovies}}`, `{{originalLanguage}}` | – | – | – | – | – | ✓ |
 
 "Some" means the source has the value for some books only. Calibre fills what your own library holds.
+
+The sources that need no setup fill these:
+
+- **Apple Books:** `{{title}}`, `{{author}}`, `{{description}}`, `{{categories}}`, `{{publishDate}}`, `{{coverUrl}}`, `{{link}}`, and the ebook's `{{isbn13}}` when Apple names its cover after it.
+- **National libraries:** `{{title}}`, `{{subtitle}}`, `{{author}}`, `{{translator}}`, `{{narrator}}` (BNE), `{{originalTitle}}`, `{{originalLanguage}}`, `{{language}}`, `{{publisher}}`, `{{publishDate}}`, `{{totalPage}}`, `{{isbn13}}`, `{{categories}}` and, from BnF, `{{description}}`. Their series statements are left out: they usually name a publisher's collection, not a series of stories.
+- **Todos tus libros:** `{{title}}`, `{{author}}`, `{{translator}}`, `{{description}}`, `{{publisher}}`, `{{publishDate}}`, `{{totalPage}}`, `{{format}}` (the binding), `{{categories}}`, `{{language}}`, `{{originalLanguage}}`, `{{isbn13}}`, and `{{series}}` when the title names it. Never a cover.
+- **Wikidata:** `{{originalTitle}}`, `{{originalLanguage}}`, `{{firstPublishDate}}`, `{{categories}}`, `{{series}}`, `{{seriesNumber}}`, `{{characters}}` and `{{places}}`.
 
 **How the plugin chooses.** A search in one source fills the note from that source alone. A global search asks every source about the edition you chose and takes each value from the first source in its order under **Settings → Global Book Search → Search & merging** that has it. Values without an order there come from the source you chose, then Goodreads, StoryGraph, Google Books, Open Library and the rest. When sources disagree on the title, author, publisher, date, pages or categories, you see the options side by side and choose.
 
@@ -185,7 +196,7 @@ When you pick a result in **Global search (all sources)**:
 1. **Edition.** If the book has several editions with different ISBNs, you choose one.
 2. **ISBN.** If the chosen edition has no ISBN (Goodreads keeps some of its best-known editions without one), the plugin looks for its twin: the same title, publisher, page count, binding and language, first in Goodreads' own list of the book's editions, then in Hardcover's and Open Library's (and Google Books' with an API key). It takes the ISBN only when exactly one edition matches; when two printings could be it, the note gets no ISBN rather than another edition's. A result that is a book rather than an edition takes the edition a source knows best.
 3. **Goodreads** is fetched by ISBN for its detailed metadata.
-4. **The other sources** are asked by ISBN at the same time: Google Books, StoryGraph and Open Library, plus Hardcover and LibraryThing when set up, including those that had found the book in the search. StoryGraph and Hardcover answer only for that exact edition. LibraryThing's search cannot look up an ISBN (it matches the digits as words), so it is asked for the title and author, and only a work that lists the ISBN or has the same title is used: never another book's Common Knowledge.
+4. **The other sources** are asked by ISBN at the same time: Google Books, StoryGraph and Open Library, plus Hardcover and LibraryThing when set up, including those that had found the book in the search. Alongside them, the national library of the ISBN's country, Todos tus libros (for books that Spanish bookshops may sell), Apple Books and Wikidata are asked too; they fill only the fields still empty after merging, one source per field, so they never open the conflict window. StoryGraph and Hardcover answer only for that exact edition. LibraryThing's search cannot look up an ISBN (it matches the digits as words), so it is asked for the title and author, and only a work that lists the ISBN or has the same title is used: never another book's Common Knowledge.
 5. **Merging.** For each field the plugin takes the value from the source you prefer (**Search & merging**). If sources disagree on the title, author, publisher, date, pages or categories, you see the options side by side and choose: the value your preferences picked is already selected, and **Most frequent** marks the one that most sources gave.
 6. **Duplicate check.** If a note for the book already exists, you can open it, update its metadata, create another anyway or cancel. **Update metadata** refreshes only the properties your template fills in from the book: fixed values such as `Read: false` or an empty `Date read:` keep what you wrote, and a value the sources leave empty never erases one the note already has.
 7. **The note** is written from your template, the cover is saved to your vault (in Local cover mode, as JPG, PNG or WebP under **Notes → Cover file format**, converted when the source serves another format; on iPhone and iPad, which cannot write WebP, a cover is kept in its own format), and Templater runs if you use it.
@@ -336,6 +347,7 @@ Cover: "{{localCoverImage:raw:url}}"   →  Cover: "images/foo%20bar.png"
 | **Create new book note** | Search your default source and create a note. |
 | **Insert the metadata** | Search, then insert the result into the note you are editing. What the note already has stays: its text follows the new content, and its properties keep their values; the book fills only the empty or missing ones. |
 | **Search Goodreads**, **Google Books**, **Open Library**, **StoryGraph**, **Hardcover**, **LibraryThing** | Search one source. |
+| **Search Apple Books**, **Search a national library**, **Search Todos tus libros (by ISBN)** | Search one of the sources that need no setup; the national library is the one chosen under **Sources** (an ISBN goes to its country's). |
 | **Search Calibre (multi-select)** | Find books in Calibre and import several at once. |
 | **Browse Calibre library** | Browse Calibre by author, series or tag. |
 | **Bulk import from ISBN list** | Paste a list of ISBNs and create a note for each. |
@@ -355,7 +367,7 @@ The ribbon's book icon opens a window with **Global search**, **Calibre** and **
 | --- | --- |
 | **Notes** | Where notes go and how they are named, the frontmatter, template file and body, tags, series linking and covers. |
 | **Properties** | Which values new notes record and in what order, with where each value comes from. |
-| **Sources** | The default source, language and search options, and each source's key or login with a guide and a test button. |
+| **Sources** | The default source, language and search options, each source's key or login with a guide and a test button, the national library searched by title, and switches for the sources that need no setup. |
 | **Search & merging** | The duplicate warning, search history, and which source wins each field. |
 | **Diagnostics** | Network settings and how each source has performed over the last three days. |
 | **Support** | Ko-fi, bug reports and the installed version. |
@@ -379,7 +391,7 @@ The plugin runs on iOS and Android. A few things to know:
 
 ## Privacy and your data
 
-- The plugin talks only to the sources you use and the sites that host their covers, to Fable and the Library of Congress if you choose them, to your Calibre server, and, when a Goodreads or LibraryThing page is blocked, to the public archives `web.archive.org` and `archive.ph`. There is no analytics or tracking.
+- The plugin talks only to the sources you use and the sites that host their covers, to Fable and the Library of Congress if you choose them, to your Calibre server, and, when a Goodreads or LibraryThing page is blocked, to the public archives `web.archive.org` and `archive.ph`. The sources that need no setup are `itunes.apple.com` (Apple Books), `catalogo.bne.es`, `catalogue.bnf.fr` and `services.dnb.de` (national libraries), `www.todostuslibros.com` and `www.wikidata.org`; switch any of them off under **Sources**. There is no analytics or tracking.
 - The Hardcover token, LibraryThing token and StoryGraph login live in Obsidian's secret storage and are sent only to their own services. The Google Books key is stored in the plugin's settings file (`data.json`).
 - Settings are saved key by key, so the plugin never writes old values over settings changed on another device, and it leaves an unreadable settings file untouched.
 

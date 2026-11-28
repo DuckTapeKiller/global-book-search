@@ -145,11 +145,19 @@ export class BookNoteCreator {
    * **Create anyway** makes a second note instead of failing.
    */
   private availablePath(path: string): string {
-    if (!this.app.vault.getAbstractFileByPath(path)) return path;
+    // Compared without case: on macOS and Windows "Harry potter…" and
+    // "Harry Potter…" are one file, and creating the second fails.
+    const taken = new Set(
+      this.app.vault.getFiles().map((file) => file.path.toLowerCase()),
+    );
+    const free = (candidate: string) =>
+      !taken.has(candidate.toLowerCase()) &&
+      !this.app.vault.getAbstractFileByPath(candidate);
+    if (free(path)) return path;
     const base = path.replace(/\.md$/i, "");
     for (let i = 1; ; i++) {
       const candidate = `${base} ${i}.md`;
-      if (!this.app.vault.getAbstractFileByPath(candidate)) return candidate;
+      if (free(candidate)) return candidate;
     }
   }
 

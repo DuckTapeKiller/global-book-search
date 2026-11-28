@@ -9,6 +9,9 @@ import { OpenLibraryApi } from "./open_library_api";
 import { StoryGraphApi, storyGraphLogin } from "./storygraph_api";
 import { HardcoverApi } from "./hardcover_api";
 import { LibraryThingApi } from "./librarything_api";
+import { AppleBooksApi } from "./apple_books_api";
+import { LibraryCatalogueApi } from "./library_catalogue_api";
+import { TodosTusLibrosApi } from "./todostuslibros_api";
 
 export interface BaseBooksApiImpl {
   getByQuery(query: string, options?: Record<string, string>): Promise<Book[]>;
@@ -51,6 +54,14 @@ export function factoryServiceProvider(
         settings.librarythingApiKey,
         resolveLocale(settings.localePreference),
       );
+    case ServiceProvider.apple:
+      return new AppleBooksApi(resolveLocale(settings.localePreference));
+    case ServiceProvider.bne:
+    case ServiceProvider.bnf:
+    case ServiceProvider.dnb:
+      return new LibraryCatalogueApi(service);
+    case ServiceProvider.todostuslibros:
+      return new TodosTusLibrosApi();
     default:
       throw new Error("Unsupported service provider.");
   }
@@ -58,7 +69,7 @@ export function factoryServiceProvider(
 
 // The reader's language: an explicit preference if set, otherwise Obsidian's
 // own UI/moment locale (so a Spanish Obsidian gets Spanish editions by default).
-function resolveLocale(preference: string): string {
+export function resolveLocale(preference: string): string {
   if (preference && preference !== "default") return preference;
   try {
     return window.moment.locale() || "en";

@@ -112,6 +112,15 @@ export interface BookSearchPluginSettings {
   // the frontmatter template's own language.
   propertyNamesLanguage: string;
 
+  // Sources with no setup that global search also asks: Apple Books, the
+  // national library of the book's country and Wikidata. The catalogue
+  // searched by title ("" follows the reader's language).
+  useAppleBooks: boolean;
+  useLibraryCatalogues: boolean;
+  useWikidata: boolean;
+  useTodosTusLibros: boolean;
+  libraryCatalogue: string;
+
   // Persisted rolling provider performance history (last few days). Opaque
   // snapshot owned by @utils/provider_history; not user-editable.
   providerHistory?: unknown;
@@ -206,6 +215,11 @@ export const DEFAULT_SETTINGS: BookSearchPluginSettings = {
   coverImageMode: "local",
   coverImageFileExtension: "jpg",
   propertyNamesLanguage: "",
+  useAppleBooks: true,
+  useLibraryCatalogues: true,
+  useWikidata: true,
+  useTodosTusLibros: true,
+  libraryCatalogue: "",
 };
 
 // ── Service-performance rendering helpers ──────────────────────────────────
@@ -358,6 +372,12 @@ const PERFORMANCE_SERVICES: ReadonlyArray<{ id: string; label: string }> = [
   { id: "storygraph", label: "StoryGraph" },
   { id: "hardcover", label: "Hardcover" },
   { id: "librarything", label: "LibraryThing" },
+  { id: "apple", label: "Apple Books" },
+  { id: "bne", label: "BNE" },
+  { id: "bnf", label: "BnF" },
+  { id: "dnb", label: "DNB" },
+  { id: "wikidata", label: "Wikidata" },
+  { id: "todostuslibros", label: "Todos tus libros" },
   { id: "calibre", label: "Calibre" },
 ];
 
@@ -378,6 +398,12 @@ const MERGE_SOURCES: ReadonlyArray<{ id: string; label: string }> = [
   { id: "storygraph", label: "StoryGraph" },
   { id: "google", label: "Google Books" },
   { id: "openlibrary", label: "Open Library" },
+  { id: "apple", label: "Apple Books (passive)" },
+  { id: "bne", label: "BNE, Spain (passive)" },
+  { id: "bnf", label: "BnF, France (passive)" },
+  { id: "dnb", label: "DNB, Germany (passive)" },
+  { id: "wikidata", label: "Wikidata (passive)" },
+  { id: "todostuslibros", label: "Todos tus libros (passive)" },
   { id: "fable", label: "Fable (passive)" },
   { id: "loc", label: "Library of Congress (passive)" },
 ];
@@ -931,7 +957,7 @@ export class BookSearchSettingTab extends PluginSettingTab {
           ),
           this.toggleRow(
             "A button for each source",
-            "Add Goodreads, Open Library, StoryGraph, Google Books, LibraryThing and Hardcover buttons to the window the ribbon button opens. Global search, Calibre and Bulk import are always there.",
+            "Add Goodreads, Open Library, StoryGraph, Google Books, LibraryThing, Hardcover, Apple Books and national library buttons to the window the ribbon button opens. Global search, Calibre and Bulk import are always there.",
             "showIndividualServiceButtons",
           ),
         ],
@@ -960,6 +986,10 @@ export class BookSearchSettingTab extends PluginSettingTab {
           ),
         ],
       },
+      { rows: this.appleBooksRows() },
+      { rows: this.libraryCatalogueRows() },
+      { rows: this.wikidataRows() },
+      { rows: this.todosTusLibrosRows() },
       { rows: this.googleRows() },
       { rows: this.storyGraphRows() },
       { rows: this.hardcoverRows() },
@@ -1585,6 +1615,11 @@ export class BookSearchSettingTab extends PluginSettingTab {
       [ServiceProvider.storygraph, "StoryGraph (needs your login)"],
       [ServiceProvider.hardcover, "Hardcover (needs a token)"],
       [ServiceProvider.librarything, "LibraryThing (needs a token)"],
+      [ServiceProvider.apple, "Apple Books"],
+      [ServiceProvider.bne, "BNE (Spain's national library)"],
+      [ServiceProvider.bnf, "BnF (France's national library)"],
+      [ServiceProvider.dnb, "DNB (Germany's national library)"],
+      [ServiceProvider.todostuslibros, "Todos tus libros (by ISBN)"],
       [ServiceProvider.calibre, "Calibre (your library)"],
     ];
     return {
@@ -1974,6 +2009,99 @@ export class BookSearchSettingTab extends PluginSettingTab {
             'LibraryThing sometimes answers automated requests for its book pages with a "High traffic" page. The Common Knowledge variables can then come out empty.',
           ],
         ],
+      ),
+    ];
+  }
+
+  private appleBooksRows(): Row[] {
+    return [
+      this.sourceRow(
+        "Apple Books",
+        "tablet",
+        { kind: "ready", text: "No setup" },
+        [
+          "The ebooks in the Apple Books store of your country (from Preferred language): title, author, description, genres and a large cover. In global search it fills a missing description, cover or genres, from the ebook of the same book.",
+        ],
+      ),
+      this.toggleRow(
+        "Use Apple Books in global search",
+        "Search Apple Books with the other sources and fill what they leave empty.",
+        "useAppleBooks",
+      ),
+    ];
+  }
+
+  private libraryCatalogueRows(): Row[] {
+    return [
+      this.sourceRow(
+        "National libraries",
+        "building",
+        { kind: "ready", text: "No setup" },
+        [
+          "The catalogues of Spain's (BNE), France's (BnF) and Germany's (DNB) national libraries, which record each edition published there. For a book with a Spanish, French or German ISBN, global search takes the translator, original title and language, and any missing publisher, date or page count from the library of the ISBN's country.",
+        ],
+      ),
+      {
+        name: "Catalogue for searches by title",
+        desc: "The national library searched by title. A search by ISBN always goes to the library of the ISBN's country.",
+        aliases: ["BNE", "BnF", "DNB", "National library"],
+        render: (setting) => {
+          setting.addDropdown((dropdown) => {
+            const own =
+              GLOBAL_SEARCH_SOURCE_LABELS[this.plugin.libraryCatalogue()];
+            dropdown
+              .addOption("", `Same as the preferred language (${own})`)
+              .addOption("bne", "BNE (Spain)")
+              .addOption("bnf", "BnF (France)")
+              .addOption("dnb", "DNB (Germany)")
+              .setValue(this.plugin.settings.libraryCatalogue)
+              .onChange((value) => {
+                this.plugin.settings.libraryCatalogue = value;
+                this.saveAndRefresh();
+              });
+          });
+        },
+      },
+      this.toggleRow(
+        "Use national libraries in global search",
+        "Search the national library with the other sources, and read the edition's record from the library of its ISBN's country.",
+        "useLibraryCatalogues",
+      ),
+    ];
+  }
+
+  private wikidataRows(): Row[] {
+    return [
+      this.sourceRow(
+        "Wikidata",
+        "database",
+        { kind: "ready", text: "No setup" },
+        [
+          "Facts about the work, in your language: original title and language, first publication, genres, series, characters and places. Global search uses them where the other sources have none.",
+        ],
+      ),
+      this.toggleRow(
+        "Use Wikidata in global search",
+        "Fill the original title and language, first publication, series, characters and places that the other sources leave empty.",
+        "useWikidata",
+      ),
+    ];
+  }
+
+  private todosTusLibrosRows(): Row[] {
+    return [
+      this.sourceRow(
+        "Todos tus libros",
+        "store",
+        { kind: "ready", text: "No setup" },
+        [
+          "The catalogue of the books on sale in Spanish bookshops, searched by ISBN only. It gives the publisher's Spanish synopsis, the translator, binding, page count and categories. Its covers carry a watermark, so the plugin never uses them.",
+        ],
+      ),
+      this.toggleRow(
+        "Use Todos tus libros in global search",
+        "Read the edition's page by its ISBN and fill what the other sources leave empty.",
+        "useTodosTusLibros",
       ),
     ];
   }

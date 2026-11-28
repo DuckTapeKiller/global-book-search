@@ -5,6 +5,7 @@ import { globalSearch, BookWithSource } from "@apis/global_search";
 import { BarcodeScannerModal } from "./barcode_scanner_modal";
 import { appendHealthDot } from "./health_dot";
 import { SourceRelay } from "./source_relay";
+import { GLOBAL_SEARCH_SOURCE_LABELS } from "@src/constants";
 
 const SOURCES: ReadonlyArray<{ label: string; id: string }> = [
   { label: "Goodreads", id: "goodreads" },
@@ -57,7 +58,7 @@ export class GlobalSearchModal extends Modal {
     const sourcesEl = contentEl.createDiv({
       cls: "book-search-global-sources",
     });
-    for (const p of SOURCES) {
+    for (const p of this.sources()) {
       const sourceEl = sourcesEl.createDiv({
         cls: "book-search-global-source",
       });
@@ -136,6 +137,23 @@ export class GlobalSearchModal extends Modal {
     });
 
     searchButton.addEventListener("click", () => void this.doSearch());
+  }
+
+  /** The sources a search asks, the optional ones when switched on. */
+  private sources(): ReadonlyArray<{ label: string; id: string }> {
+    const settings = this.plugin.settings;
+    const sources = [...SOURCES];
+    if (settings.useAppleBooks) {
+      sources.push({ label: "Apple Books", id: "apple" });
+    }
+    if (settings.useTodosTusLibros) {
+      sources.push({ label: "Todos tus libros", id: "todostuslibros" });
+    }
+    if (settings.useLibraryCatalogues) {
+      const id = this.plugin.libraryCatalogue();
+      sources.push({ label: GLOBAL_SEARCH_SOURCE_LABELS[id] || id, id });
+    }
+    return sources;
   }
 
   /** Why a source that needs setting up cannot search yet, or "" when it can. */

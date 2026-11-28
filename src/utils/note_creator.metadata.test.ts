@@ -155,6 +155,24 @@ describe("BookNoteCreator.updateMetadata", () => {
   });
 });
 
+/** A vault holding these paths, whose disk, like macOS's, ignores case. */
+function vaultWith(existing: Set<string>, created: string[]): App {
+  const taken = (path: string) =>
+    [...existing].some((other) => other.toLowerCase() === path.toLowerCase());
+  return {
+    vault: {
+      getFiles: () => [...existing].map((path) => ({ path }) as TFile),
+      getAbstractFileByPath: (path: string) =>
+        existing.has(path) ? ({ path } as TFile) : null,
+      create: (path: string) => {
+        if (taken(path)) throw new Error("File already exists.");
+        created.push(path);
+        return Promise.resolve({ path } as TFile);
+      },
+    },
+  } as unknown as App;
+}
+
 describe("BookNoteCreator.create", () => {
   it("gives a second note of the same book a free name instead of failing", async () => {
     const existing = new Set([
@@ -162,17 +180,7 @@ describe("BookNoteCreator.create", () => {
       "The Colour of Magic - Terry Pratchett 1.md",
     ]);
     const created: string[] = [];
-    const app = {
-      vault: {
-        getAbstractFileByPath: (path: string) =>
-          existing.has(path) ? ({ path } as TFile) : null,
-        create: (path: string) => {
-          if (existing.has(path)) throw new Error("File already exists.");
-          created.push(path);
-          return Promise.resolve({ path } as TFile);
-        },
-      },
-    } as unknown as App;
+    const app = vaultWith(existing, created);
 
     const file = await new BookNoteCreator(
       app,
@@ -181,5 +189,15 @@ describe("BookNoteCreator.create", () => {
 
     expect(file.path).toBe("The Colour of Magic - Terry Pratchett 2.md");
     expect(created).toEqual(["The Colour of Magic - Terry Pratchett 2.md"]);
+  });
+
+  it("counts a name that differs only in case as taken (macOS, Windows)", async () => {
+    const existing = new Set(["the colour of magic - terry pratchett.md"]);
+    const created: string[] = [];
+    const file = await new BookNoteCreator(
+      vaultWith(existing, created),
+      settings("Title: {{title}}"),
+    ).create({ ...book });
+    expect(file.path).toBe("The Colour of Magic - Terry Pratchett 1.md");
   });
 });

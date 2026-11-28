@@ -6,6 +6,11 @@ export enum ServiceProvider {
   storygraph = "storygraph",
   hardcover = "hardcover",
   librarything = "librarything",
+  apple = "apple",
+  bne = "bne",
+  bnf = "bnf",
+  dnb = "dnb",
+  todostuslibros = "todostuslibros",
 }
 
 export const GLOBAL_SEARCH_SOURCE_LABELS: Record<string, string> = {
@@ -16,6 +21,12 @@ export const GLOBAL_SEARCH_SOURCE_LABELS: Record<string, string> = {
   calibre: "Calibre",
   hardcover: "Hardcover",
   librarything: "LibraryThing",
+  apple: "Apple Books",
+  bne: "BNE",
+  bnf: "BnF",
+  dnb: "DNB",
+  wikidata: "Wikidata",
+  todostuslibros: "Todos tus libros",
   fable: "Fable",
   loc: "Library of Congress",
 };

@@ -22,7 +22,13 @@ export type FieldSource =
   | "hardcover"
   | "openlibrary"
   | "google"
-  | "librarything";
+  | "librarything"
+  | "apple"
+  | "bne"
+  | "bnf"
+  | "dnb"
+  | "wikidata"
+  | "todostuslibros";
 
 export type FieldGroup =
   | "book"
@@ -83,6 +89,9 @@ const ALL: FieldSource[] = [
   "librarything",
 ];
 
+/** Spain's, France's and Germany's national libraries. */
+const LIBRARIES: FieldSource[] = ["bne", "bnf", "dnb"];
+
 /**
  * Every value, in the order the page adds a line: a value switched on goes
  * after the nearest value above it in this list that the template has. The
@@ -96,7 +105,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "book",
     label: "Title",
     desc: "The edition's title.",
-    sources: ALL,
+    sources: [...ALL, "apple", ...LIBRARIES, "todostuslibros"],
     form: "plain",
   },
   {
@@ -105,7 +114,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "book",
     label: "Subtitle",
     desc: "The edition's subtitle.",
-    sources: ["goodreads", "hardcover", "openlibrary", "google"],
+    sources: ["goodreads", "hardcover", "openlibrary", "google", ...LIBRARIES],
     form: "plain",
   },
   {
@@ -114,7 +123,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "book",
     label: "Original title",
     desc: "The title in the original language, for a translated book.",
-    sources: ["goodreads", "openlibrary"],
+    sources: ["goodreads", "openlibrary", ...LIBRARIES, "wikidata"],
     form: "plain",
   },
   {
@@ -123,7 +132,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "book",
     label: "Author",
     desc: "The first author.",
-    sources: ALL,
+    sources: [...ALL, "apple", ...LIBRARIES, "todostuslibros"],
     form: "plain",
   },
   {
@@ -132,7 +141,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "book",
     label: "Authors",
     desc: "All the authors, as a list.",
-    sources: ALL,
+    sources: [...ALL, "apple", ...LIBRARIES, "todostuslibros"],
     form: "plain",
   },
   {
@@ -141,7 +150,14 @@ export const FIELDS: readonly FieldDef[] = [
     group: "book",
     label: "Translator",
     desc: "The translators.",
-    sources: ["goodreads", "storygraph", "hardcover", "openlibrary"],
+    sources: [
+      "goodreads",
+      "storygraph",
+      "hardcover",
+      "openlibrary",
+      ...LIBRARIES,
+      "todostuslibros",
+    ],
     form: "plain",
   },
   {
@@ -150,7 +166,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "book",
     label: "Narrator",
     desc: "An audiobook's narrators.",
-    sources: ["goodreads", "storygraph", "hardcover", "openlibrary"],
+    sources: ["goodreads", "storygraph", "hardcover", "openlibrary", "bne"],
     form: "plain",
   },
   {
@@ -169,7 +185,16 @@ export const FIELDS: readonly FieldDef[] = [
     group: "book",
     label: "Description",
     desc: "The summary.",
-    sources: ["goodreads", "storygraph", "hardcover", "openlibrary", "google"],
+    sources: [
+      "goodreads",
+      "storygraph",
+      "hardcover",
+      "openlibrary",
+      "google",
+      "apple",
+      "bnf",
+      "todostuslibros",
+    ],
     form: "quoted",
   },
   {
@@ -178,7 +203,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "edition",
     label: "Pages",
     desc: "The edition's page count.",
-    sources: ALL,
+    sources: [...ALL, ...LIBRARIES, "todostuslibros"],
     form: "quoted",
   },
   {
@@ -187,7 +212,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "edition",
     label: "Publisher",
     desc: "The edition's publisher.",
-    sources: ALL,
+    sources: [...ALL, ...LIBRARIES, "todostuslibros"],
     form: "plain",
   },
   {
@@ -196,7 +221,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "book",
     label: "Categories",
     desc: "Genres and categories, separated by commas.",
-    sources: ALL,
+    sources: [...ALL, "apple", ...LIBRARIES, "wikidata", "todostuslibros"],
     form: "plain",
   },
   {
@@ -205,7 +230,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "edition",
     label: "ISBN-10",
     desc: "The edition's ten-digit ISBN.",
-    sources: ALL,
+    sources: [...ALL, ...LIBRARIES, "todostuslibros"],
     form: "quoted",
   },
   {
@@ -214,7 +239,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "edition",
     label: "ISBN-13",
     desc: "The edition's 13-digit ISBN.",
-    sources: ALL,
+    sources: [...ALL, ...LIBRARIES, "todostuslibros"],
     form: "quoted",
   },
   {
@@ -232,7 +257,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "edition",
     label: "Publication date",
     desc: "When the edition came out.",
-    sources: ALL,
+    sources: [...ALL, "apple", ...LIBRARIES, "todostuslibros"],
     form: "plain",
   },
   {
@@ -241,7 +266,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "book",
     label: "First published",
     desc: "When the book first came out, in any edition (StoryGraph gives the year).",
-    sources: ["goodreads", "storygraph", "hardcover"],
+    sources: ["goodreads", "storygraph", "hardcover", "wikidata"],
     form: "plain",
   },
   {
@@ -250,7 +275,14 @@ export const FIELDS: readonly FieldDef[] = [
     group: "edition",
     label: "Language",
     desc: "The edition's language.",
-    sources: ["goodreads", "storygraph", "hardcover", "openlibrary"],
+    sources: [
+      "goodreads",
+      "storygraph",
+      "hardcover",
+      "openlibrary",
+      ...LIBRARIES,
+      "todostuslibros",
+    ],
     form: "plain",
   },
   {
@@ -259,7 +291,15 @@ export const FIELDS: readonly FieldDef[] = [
     group: "edition",
     label: "Format",
     desc: "Paperback, hardcover, Kindle edition, audiobook and so on.",
-    sources: ["goodreads", "storygraph", "hardcover", "openlibrary"],
+    sources: [
+      "goodreads",
+      "storygraph",
+      "hardcover",
+      "openlibrary",
+      "apple",
+      "bne",
+      "todostuslibros",
+    ],
     form: "plain",
   },
   {
@@ -268,7 +308,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "series",
     label: "Series",
     desc: "The series the book belongs to.",
-    sources: ["goodreads", "storygraph", "hardcover"],
+    sources: ["goodreads", "storygraph", "hardcover", "wikidata"],
     form: "plain",
   },
   {
@@ -277,7 +317,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "series",
     label: "Series number",
     desc: "The book's place in the series: 1, 0.5, 1-3.",
-    sources: ["goodreads", "storygraph", "hardcover"],
+    sources: ["goodreads", "storygraph", "hardcover", "wikidata"],
     form: "plain",
   },
   {
@@ -350,7 +390,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "commonKnowledge",
     label: "Characters",
     desc: "The book's characters.",
-    sources: ["goodreads", "hardcover", "librarything"],
+    sources: ["goodreads", "hardcover", "librarything", "wikidata"],
     form: "quoted",
   },
   {
@@ -359,7 +399,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "commonKnowledge",
     label: "Places",
     desc: "Where the book is set.",
-    sources: ["goodreads", "librarything"],
+    sources: ["goodreads", "librarything", "wikidata"],
     form: "quoted",
   },
   {
@@ -431,7 +471,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "commonKnowledge",
     label: "Original language",
     desc: "The language the book was written in.",
-    sources: ["librarything"],
+    sources: ["librarything", ...LIBRARIES, "wikidata", "todostuslibros"],
     form: "plain",
   },
   {
@@ -450,7 +490,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "cover",
     label: "Cover",
     desc: "The cover: saved in your vault or its web address, as cover mode under Notes says.",
-    sources: ALL,
+    sources: [...ALL, "apple"],
     form: "quoted",
   },
   {
@@ -459,7 +499,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "cover",
     label: "Cover address",
     desc: "The cover's web address, whatever the cover mode.",
-    sources: ALL,
+    sources: [...ALL, "apple"],
     form: "quoted",
   },
   {
@@ -468,7 +508,7 @@ export const FIELDS: readonly FieldDef[] = [
     group: "cover",
     label: "Link",
     desc: "The book's page at the source.",
-    sources: ALL,
+    sources: [...ALL, "apple", ...LIBRARIES, "todostuslibros"],
     form: "plain",
   },
   {

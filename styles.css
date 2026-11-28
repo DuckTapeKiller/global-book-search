@@ -880,6 +880,30 @@ body.is-mobile .modal.calibre-browse-modal {
   background-color: #0d7ca4;
 }
 
+.book-source-badges .book-source-badge--apple {
+  background-color: #8f5f00;
+}
+
+.book-source-badges .book-source-badge--bne {
+  background-color: #c8352d;
+}
+
+.book-source-badges .book-source-badge--bnf {
+  background-color: #4060dc;
+}
+
+.book-source-badges .book-source-badge--dnb {
+  background-color: #4f7514;
+}
+
+.book-source-badges .book-source-badge--wikidata {
+  background-color: #5e6c84;
+}
+
+.book-source-badges .book-source-badge--todostuslibros {
+  background-color: #9a3fa0;
+}
+
 .book-source-badges .book-source-badge--loc {
   background-color: #67738b;
 }

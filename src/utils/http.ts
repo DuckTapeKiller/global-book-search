@@ -228,6 +228,9 @@ export interface HttpRequestOptions {
   // challenge, and skip the request outright while the host is cooling down
   // from an earlier one. Without it the challenge page is returned as is.
   rejectOnChallenge?: boolean;
+  // Statuses that are an answer, not a failure: a catalogue's 404 for a book
+  // it does not have. They count as success in the source's health.
+  acceptStatuses?: number[];
 }
 
 export async function httpRequest(
@@ -332,7 +335,10 @@ export async function httpRequest(
           new Error(`Bot challenge response (HTTP ${res.status})`),
           res.status,
         );
-      } else if (res.status >= 200 && res.status < 400) {
+      } else if (
+        (res.status >= 200 && res.status < 400) ||
+        options.acceptStatuses?.includes(res.status)
+      ) {
         recordProviderSuccess(providerId);
       } else {
         recordProviderFailure(

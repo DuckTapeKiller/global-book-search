@@ -3,6 +3,7 @@ import BookSearchPlugin from "@src/main";
 import { BulkImportModal } from "@views/bulk_import_modal";
 import { toErrorMessage } from "@utils/json";
 import { appendHealthDot } from "./health_dot";
+import { GLOBAL_SEARCH_SOURCE_LABELS } from "@src/constants";
 
 export class ServiceSelectionModal extends Modal {
   constructor(private plugin: BookSearchPlugin) {
@@ -109,6 +110,12 @@ export class ServiceSelectionModal extends Modal {
         { label: "Google Books", value: "google" },
         { label: "LibraryThing", value: "librarything" },
         { label: "Hardcover", value: "hardcover" },
+        { label: "Apple Books", value: "apple" },
+        { label: "Todos tus libros", value: "todostuslibros" },
+        {
+          label: `National library (${GLOBAL_SEARCH_SOURCE_LABELS[this.plugin.libraryCatalogue()]})`,
+          value: this.plugin.libraryCatalogue(),
+        },
       ];
 
       services.forEach((service) => {

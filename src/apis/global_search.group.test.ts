@@ -52,6 +52,33 @@ describe("groupByWork", () => {
     ).toEqual(["Piranesi / Susanna Clarke [Goodreads, Open Library]"]);
   });
 
+  it("takes an author's initials however they are spaced", () => {
+    expect(
+      rows([
+        result(
+          "storygraph",
+          "StoryGraph",
+          "Harry Potter y la piedra filosofal",
+          "J.K. Rowling",
+        ),
+        result(
+          "bne",
+          "BNE",
+          "Harry Potter y la piedra filosofal",
+          "J. K. Rowling",
+        ),
+        result(
+          "openlibrary",
+          "Open Library",
+          "Harry Potter y la piedra filosofal",
+          "JK Rowling",
+        ),
+      ]),
+    ).toEqual([
+      "Harry Potter y la piedra filosofal / J.K. Rowling [StoryGraph, BNE, Open Library]",
+    ]);
+  });
+
   it("puts a LibraryThing work on the row that shares one of its ISBNs, among several of the same title", () => {
     expect(
       rows([
@@ -81,6 +108,21 @@ describe("groupByWork", () => {
     ]);
     expect(row._sourceIds).toEqual(["goodreads", "librarything"]);
     expect(row.author).toBe("Susanna Clarke");
+    expect(row._editions?.map((edition) => edition.isbn13)).toEqual([
+      "9781635575637",
+    ]);
+  });
+
+  it("adds Apple Books' ebook to a row as a source, not an edition", () => {
+    const [row] = groupByWork([
+      result("goodreads", "Goodreads", "Piranesi", "Susanna Clarke", {
+        isbn13: "9781635575637",
+      }),
+      result("apple", "Apple Books", "Piranesi", "Susanna Clarke", {
+        isbn13: "9788418363290",
+      }),
+    ]);
+    expect(row._sourceLabels).toEqual(["Goodreads", "Apple Books"]);
     expect(row._editions?.map((edition) => edition.isbn13)).toEqual([
       "9781635575637",
     ]);

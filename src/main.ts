@@ -1,5 +1,6 @@
 import { MarkdownView, Notice, Plugin, TFile } from "obsidian";
-import { factoryServiceProvider } from "@apis/base_api";
+import { factoryServiceProvider, resolveLocale } from "@apis/base_api";
+import { Catalogue, chosenCatalogue } from "@apis/library_catalogue_api";
 import { CalibreApi } from "@apis/calibre_api";
 import { LibraryThingApi, probeLibraryThing } from "@apis/librarything_api";
 import { probeHardcover } from "@apis/hardcover_api";
@@ -197,6 +198,34 @@ export default class BookSearchPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "search-apple-books",
+      name: "Search Apple Books",
+      callback: () => {
+        void this.createNewBookNote("apple").catch((err) => console.warn(err));
+      },
+    });
+
+    this.addCommand({
+      id: "search-todostuslibros",
+      name: "Search Todos tus libros (by ISBN)",
+      callback: () => {
+        void this.createNewBookNote("todostuslibros").catch((err) =>
+          console.warn(err),
+        );
+      },
+    });
+
+    this.addCommand({
+      id: "search-national-library",
+      name: "Search a national library",
+      callback: () => {
+        void this.createNewBookNote(this.libraryCatalogue()).catch((err) =>
+          console.warn(err),
+        );
+      },
+    });
+
+    this.addCommand({
       id: "test-librarything-connectivity",
       name: "Test LibraryThing connectivity",
       callback: () => {
@@ -382,7 +411,7 @@ export default class BookSearchPlugin extends Plugin {
     const progressModal = new EnrichmentProgressModal(this.app);
     progressModal.open();
     progressModal.setStatus(
-      `Fetching details from ${label.charAt(0).toUpperCase() + label.slice(1)}…`,
+      `Fetching details from ${GLOBAL_SEARCH_SOURCE_LABELS[label] || label}…`,
     );
     try {
       const full = await api.getBook(book);
@@ -440,6 +469,14 @@ export default class BookSearchPlugin extends Plugin {
    * app on each device, so a vault opened elsewhere has the link but not the
    * token, and the service refuses what is sent instead.
    */
+  /** The national library searched by title: the one chosen, else the reader's country's. */
+  libraryCatalogue(): Catalogue {
+    return chosenCatalogue(
+      this.settings.libraryCatalogue,
+      resolveLocale(this.settings.localePreference),
+    );
+  }
+
   missingSecretHint(providerId: string): string {
     const stored =
       providerId === "hardcover"
