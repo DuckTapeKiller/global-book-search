@@ -319,6 +319,76 @@ export function parseStoryGraphBookPage(html: string, link: string): Book {
   };
 }
 
+const WARNING_LEVELS = ["Graphic", "Moderate", "Minor"] as const;
+type WarningLevel = (typeof WARNING_LEVELS)[number];
+
+/**
+ * A book's content warnings from StoryGraph's "View all" page, where readers
+ * file each warning under how much of the book it takes up: Graphic,
+ * Moderate or Minor, with how many of them chose each. A warning goes under
+ * the level most of its readers chose (the more serious one on a tie), most
+ * reported first, and warnings reported by fewer than a tenth as many
+ * readers as the most reported one are left out: on a book with thousands
+ * of reviews those are a handful of readers. `contentWarnings` holds them
+ * all, Graphic first.
+ */
+export function parseStoryGraphContentWarnings(html: string): Partial<Book> {
+  const page = html || "";
+  const start = page.search(/>\s*User-submitted\s*</i);
+  if (start < 0) return {};
+  const end = page.indexOf("</main>", start);
+  const section = page.slice(start, end > start ? end : undefined);
+
+  const headings = [
+    ...section.matchAll(
+      /<p class="[^"]*font-semibold[^"]*">\s*(Graphic|Moderate|Minor)\s*<\/p>/g,
+    ),
+  ];
+  const counts = new Map<string, Record<WarningLevel, number>>();
+  headings.forEach((heading, i) => {
+    const level = heading[1] as WarningLevel;
+    const from = (heading.index ?? 0) + heading[0].length;
+    const to = headings[i + 1]?.index ?? section.length;
+    for (const m of section
+      .slice(from, to)
+      .matchAll(/content_warning\/\d+"[^>]*>([^<]+?)\s*\((\d+)\)\s*<\/a>/g)) {
+      const name = htmlText(m[1]);
+      if (!name) continue;
+      const byLevel = counts.get(name) ?? { Graphic: 0, Moderate: 0, Minor: 0 };
+      byLevel[level] += Number(m[2]);
+      counts.set(name, byLevel);
+    }
+  });
+  if (!counts.size) return {};
+
+  const total = (byLevel: Record<WarningLevel, number>) =>
+    byLevel.Graphic + byLevel.Moderate + byLevel.Minor;
+  const ranked = [...counts.entries()].sort(
+    (a, b) => total(b[1]) - total(a[1]),
+  );
+  const most = total(ranked[0][1]);
+  const levels: Record<WarningLevel, string[]> = {
+    Graphic: [],
+    Moderate: [],
+    Minor: [],
+  };
+  for (const [name, byLevel] of ranked) {
+    if (total(byLevel) * 10 < most) break;
+    const level = WARNING_LEVELS.reduce((best, next) =>
+      byLevel[next] > byLevel[best] ? next : best,
+    );
+    levels[level].push(name);
+  }
+  return {
+    contentWarnings: WARNING_LEVELS.flatMap((level) => levels[level]).join(
+      ", ",
+    ),
+    contentWarningsGraphic: levels.Graphic.join(", "),
+    contentWarningsModerate: levels.Moderate.join(", "),
+    contentWarningsMinor: levels.Minor.join(", "),
+  };
+}
+
 export class StoryGraphApi implements BaseBooksApiImpl {
   static readonly SCRAPER_VERSION = "2026-05-13";
 
@@ -527,14 +597,19 @@ export class StoryGraphApi implements BaseBooksApiImpl {
   /** The picked edition, read from its own page, or null when that fails. */
   private async fetchBookPage(book: Book): Promise<Book | null> {
     if (!book.link || !isStoryGraphUrl(book.link)) return null;
+    const pageRequest = httpRequest(
+      { url: book.link, method: "GET", headers: this.headersFor(book.link) },
+      { providerId: "storygraph", purpose: "book", rejectOnChallenge: true },
+    );
+    // The content warnings have a page of their own; it is asked for at the
+    // same time, so the book takes no longer to arrive.
+    const warnings = this.fetchContentWarnings(book.link);
     try {
-      const res = await httpRequest(
-        { url: book.link, method: "GET", headers: this.headersFor(book.link) },
-        { providerId: "storygraph", purpose: "book", rejectOnChallenge: true },
-      );
+      const res = await pageRequest;
       if (isSignInPage(res.text)) return null;
       const page = parseStoryGraphBookPage(res.text, book.link);
       if (!page.title) return null;
+      Object.assign(page, await warnings);
       const merged: Record<string, unknown> = { ...book };
       for (const [key, value] of Object.entries(page)) {
         const empty =
@@ -550,6 +625,35 @@ export class StoryGraphApi implements BaseBooksApiImpl {
         console.warn("StoryGraph book page failed", error);
       }
       return null;
+    }
+  }
+
+  /**
+   * The content warnings StoryGraph's readers submitted for a book, read from
+   * its "View all" page (`/books/<id>/content_warnings`): the book page itself
+   * loads only a summary of three per level, and only after it opens. Never
+   * fails: a book without the page gets none.
+   */
+  private async fetchContentWarnings(link: string): Promise<Partial<Book>> {
+    const id = /\/books\/([\w-]+)/.exec(link)?.[1];
+    if (!id) return {};
+    const url = `${this.baseUrl}/books/${id}/content_warnings`;
+    try {
+      const res = await httpRequest(
+        { url, method: "GET", headers: this.headersFor(url) },
+        {
+          providerId: "storygraph",
+          purpose: "content-warnings",
+          rejectOnChallenge: true,
+        },
+      );
+      if (res.status !== 200 || isSignInPage(res.text)) return {};
+      return parseStoryGraphContentWarnings(res.text);
+    } catch (error) {
+      if (!(error instanceof ProviderBlockedError)) {
+        console.warn("StoryGraph content warnings failed", error);
+      }
+      return {};
     }
   }
 

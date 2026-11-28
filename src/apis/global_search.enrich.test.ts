@@ -31,8 +31,8 @@ import {
 } from "@apis/global_search";
 
 const nothingFound = () => ({
-  getByQuery: async () => [],
-  getBook: async (book: Book) => book,
+  getByQuery: () => Promise.resolve([]),
+  getBook: (book: Book) => Promise.resolve(book),
 });
 
 const settings = {
@@ -59,15 +59,16 @@ function hardcoverAnswers(book: Partial<Book>): void {
     (_settings: unknown, id: string) =>
       id === "hardcover"
         ? {
-            getByQuery: async () => [
-              {
-                title: "",
-                author: "",
-                coverUrl: "",
-                link: "",
-                ...book,
-              },
-            ],
+            getByQuery: () =>
+              Promise.resolve([
+                {
+                  title: "",
+                  author: "",
+                  coverUrl: "",
+                  link: "",
+                  ...book,
+                },
+              ]),
           }
         : nothingFound(),
   );
@@ -201,21 +202,22 @@ describe("enrichBookByISBN: a chosen result without an ISBN", () => {
   it("borrows the ISBN of its one twin in another catalogue", async () => {
     (OpenLibraryApi as unknown as jest.Mock).mockImplementation(() => ({
       ...nothingFound(),
-      editionsLike: async () => [
-        edition({
-          publisher: "Vintage Books",
-          totalPage: "296",
-          isbn13: "9780375704024",
-          sourceProvider: "openlibrary",
-        }),
-        // Another edition by another publisher: not a twin.
-        edition({
-          publisher: "Vintage",
-          totalPage: "389",
-          isbn13: "9780099448822",
-          sourceProvider: "openlibrary",
-        }),
-      ],
+      editionsLike: () =>
+        Promise.resolve([
+          edition({
+            publisher: "Vintage Books",
+            totalPage: "296",
+            isbn13: "9780375704024",
+            sourceProvider: "openlibrary",
+          }),
+          // Another edition by another publisher: not a twin.
+          edition({
+            publisher: "Vintage",
+            totalPage: "389",
+            isbn13: "9780099448822",
+            sourceProvider: "openlibrary",
+          }),
+        ]),
     }));
     const progress: string[] = [];
     const result = await enrichBookByISBN(
@@ -231,18 +233,19 @@ describe("enrichBookByISBN: a chosen result without an ISBN", () => {
   it("takes no ISBN when two editions could be it", async () => {
     (OpenLibraryApi as unknown as jest.Mock).mockImplementation(() => ({
       ...nothingFound(),
-      editionsLike: async () => [
-        edition({
-          publisher: "Vintage Books",
-          totalPage: "296",
-          isbn13: "9780375704024",
-        }),
-        edition({
-          publisher: "Vintage Books",
-          totalPage: "296",
-          isbn13: "9780307950628",
-        }),
-      ],
+      editionsLike: () =>
+        Promise.resolve([
+          edition({
+            publisher: "Vintage Books",
+            totalPage: "296",
+            isbn13: "9780375704024",
+          }),
+          edition({
+            publisher: "Vintage Books",
+            totalPage: "296",
+            isbn13: "9780307950628",
+          }),
+        ]),
     }));
     const result = await enrichBookByISBN(goodreadsEdition, settings);
     expect(result.book.isbn13).toBe("");
@@ -252,11 +255,13 @@ describe("enrichBookByISBN: a chosen result without an ISBN", () => {
   it("lets a book that is not an edition take the edition a source knows", async () => {
     (factoryServiceProvider as jest.Mock).mockImplementation(
       (_settings: unknown, id: string) => ({
-        getByQuery: async () =>
-          id === "openlibrary"
-            ? [edition({ title: "Norwegian Wood", isbn13: "9780375704024" })]
-            : [],
-        getBook: async (book: Book) => book,
+        getByQuery: () =>
+          Promise.resolve(
+            id === "openlibrary"
+              ? [edition({ title: "Norwegian Wood", isbn13: "9780375704024" })]
+              : [],
+          ),
+        getBook: (book: Book) => Promise.resolve(book),
       }),
     );
     const progress: string[] = [];

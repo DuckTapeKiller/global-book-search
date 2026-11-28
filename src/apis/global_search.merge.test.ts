@@ -201,6 +201,57 @@ describe("mergeWithConflicts: Goodreads edition and work details", () => {
   });
 });
 
+describe("mergeWithConflicts: content warnings", () => {
+  const defaults = {
+    fieldSourcePreferences: {
+      contentWarnings: ["storygraph", "hardcover", "primary"],
+    },
+  } as unknown as BookSearchPluginSettings;
+
+  it("prefers StoryGraph's warnings, with their levels, over Hardcover's", () => {
+    const goodreads = source("goodreads", "Goodreads");
+    const hardcover = source("hardcover", "Hardcover", {
+      contentWarnings: "Blood",
+    });
+    const storygraph = source("storygraph", "StoryGraph", {
+      contentWarnings: "Murder, Death, Homophobia",
+      contentWarningsGraphic: "Murder, Death",
+      contentWarningsModerate: "Homophobia",
+    });
+
+    const { merged } = mergeWithConflicts(
+      goodreads,
+      null,
+      [hardcover, storygraph],
+      defaults,
+      "goodreads",
+    );
+
+    expect(merged).toMatchObject({
+      contentWarnings: "Murder, Death, Homophobia",
+      contentWarningsGraphic: "Murder, Death",
+      contentWarningsModerate: "Homophobia",
+    });
+  });
+
+  it("takes Hardcover's warnings when StoryGraph has none", () => {
+    const goodreads = source("goodreads", "Goodreads");
+    const hardcover = source("hardcover", "Hardcover", {
+      contentWarnings: "Rape, Self harm",
+    });
+
+    const { merged } = mergeWithConflicts(
+      goodreads,
+      null,
+      [hardcover],
+      defaults,
+      "goodreads",
+    );
+
+    expect(merged.contentWarnings).toBe("Rape, Self harm");
+  });
+});
+
 describe("mergeWithConflicts: translators credited as authors", () => {
   const potter = (id: string, label: string, extra: Partial<BookWithSource>) =>
     source(id, label, {

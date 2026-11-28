@@ -1,6 +1,6 @@
 import { Book } from "@models/book.model";
 import { BaseBooksApiImpl } from "@apis/base_api";
-import { httpRequest } from "@utils/http";
+import { httpRequest, ProviderBlockedError } from "@utils/http";
 import {
   ContributorKind,
   hardcoverContributorKind,
@@ -59,6 +59,11 @@ export async function probeHardcover(apiToken: string): Promise<string> {
         { providerId: "hardcover", purpose: "probe", responseType: "json" },
       );
       const json = asRecord(res.json);
+      if (res.status !== 200) {
+        const reason =
+          getString(json.error_description) || getString(json.error);
+        return `${label}: ERROR — HTTP ${res.status}${reason ? ` (${reason})` : ""}`;
+      }
       const errors = getArray(json.errors);
       if (errors.length) {
         const msg = errors
@@ -166,11 +171,14 @@ export function hardcoverEditionDate(
  * The names in one category of a book's tags ("Genre", "Mood"), most voted
  * first. Once some tag has two or more votes, tags a single reader added are
  * left out: they are where the noise is ("Fiction:Thriller", a mood "Crime").
+ * `keepSingleVotes` keeps them, for content warnings, where one reader's
+ * report is still worth knowing.
  */
 export function hardcoverTags(
   cachedTags: unknown,
   category: string,
   limit: number,
+  keepSingleVotes = false,
 ): string[] {
   const tags = getArray(getProp(cachedTags, category))
     .map((tag) => ({
@@ -179,7 +187,7 @@ export function hardcoverTags(
     }))
     .filter((tag) => tag.name)
     .sort((a, b) => b.count - a.count);
-  const voted = (tags[0]?.count ?? 0) >= 2;
+  const voted = !keepSingleVotes && (tags[0]?.count ?? 0) >= 2;
   const names: string[] = [];
   for (const tag of tags) {
     if (voted && tag.count < 2) break;
@@ -190,6 +198,17 @@ export function hardcoverTags(
     if (names.length >= limit) break;
   }
   return names;
+}
+
+/**
+ * The content warnings Hardcover's readers reported for a book, most
+ * reported first, each starting with a capital ("suicide" → "Suicide") as
+ * StoryGraph writes them.
+ */
+export function hardcoverContentWarnings(cachedTags: unknown): string[] {
+  return hardcoverTags(cachedTags, "Content Warning", 25, true).map(
+    (name) => name.charAt(0).toUpperCase() + name.slice(1),
+  );
 }
 
 /** A name reduced to its letters, word order ignored ("Quixote Don" = "Don Quixote"). */
@@ -382,6 +401,7 @@ export function bookFromHardcover(edition: unknown, work: unknown): Book {
     moods: hardcoverTags(tags, "Mood", 5)
       .map((mood) => mood.toLowerCase())
       .join(", "),
+    contentWarnings: hardcoverContentWarnings(tags).join(", "),
     characters: hardcoverCharacters(
       getProp(work, "book_characters"),
       authors,
@@ -506,6 +526,35 @@ function withEdition(base: Book, edition: Book): Book {
 // its pages can't be scraped from Obsidian. Its GraphQL API, however, is
 // directly reachable and just needs a personal Bearer token (Account → API).
 // This provider is therefore token-gated: with no token it returns nothing.
+/**
+ * Hardcover refusing the token (HTTP 401: invalid or expired) or a query the
+ * token's scopes do not allow (HTTP 403), as an error to show the user, or
+ * null for any other answer. Hardcover's tokens have expired since August
+ * 2026 on the date chosen when they are made, so an expired one is the usual
+ * cause.
+ */
+export function hardcoverRefusal(
+  status: number,
+  json: unknown,
+): ProviderBlockedError | null {
+  const reason =
+    getString(getProp(json, "error_description")) ||
+    getString(getProp(json, "error"));
+  if (status === 401) {
+    return new ProviderBlockedError("hardcover", status, 0, {
+      message: `Hardcover did not accept your token (${reason || "invalid or expired"}). Hardcover's tokens expire: make a new one at hardcover.app (Settings → Hardcover API) with the read:catalog scope and paste it under Settings → Global Book Search → Sources → Hardcover.`,
+      shortReason: "token refused",
+    });
+  }
+  if (status === 403) {
+    return new ProviderBlockedError("hardcover", status, 0, {
+      message: `Hardcover refused the request (${reason || "HTTP 403"}). The token needs the read:catalog scope: make a new one at hardcover.app (Settings → Hardcover API) with it, and paste it under Settings → Global Book Search → Sources → Hardcover.`,
+      shortReason: "missing scope",
+    });
+  }
+  return null;
+}
+
 export class HardcoverApi implements BaseBooksApiImpl {
   // The reader's language as a 2-letter code ("es"), for picking an edition.
   private readonly language: string;
@@ -549,6 +598,8 @@ export class HardcoverApi implements BaseBooksApiImpl {
       },
       { providerId: "hardcover", purpose, responseType: "json" },
     );
+    const refusal = hardcoverRefusal(res.status, res.json);
+    if (refusal) throw refusal;
     const errors = getArray(getProp(res.json, "errors"));
     if (errors.length) {
       throw new Error(
@@ -583,6 +634,8 @@ export class HardcoverApi implements BaseBooksApiImpl {
         .map((hit) => bookFromHardcoverSearchHit(getProp(hit, "document")))
         .filter((book): book is Book => book !== null);
     } catch (error) {
+      // A refused token is news for the user, not an empty result.
+      if (error instanceof ProviderBlockedError) throw error;
       console.warn("Hardcover search error", error);
       return [];
     }

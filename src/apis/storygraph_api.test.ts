@@ -17,6 +17,7 @@ import {
   splitStoryGraphTags,
   storyGraphDescription,
   parseStoryGraphBookPage,
+  parseStoryGraphContentWarnings,
 } from "@apis/storygraph_api";
 import { Book } from "@models/book.model";
 import {
@@ -76,6 +77,9 @@ describe("StoryGraphApi behind a Cloudflare challenge", () => {
   });
 
   it("keeps the book it was given when enrichment is blocked", async () => {
+    // The book page and its content warnings are asked for together, and a
+    // blocking host answers both with the challenge.
+    blockedOnce();
     blockedOnce();
     const book = {
       title: "Dune",
@@ -478,5 +482,60 @@ describe("parseStoryGraphBookPage", () => {
     expect(book.publishDate).toBe("");
     expect(book.asin).toBe("B074W9WW4S");
     expect(book.isbn13).toBe("");
+  });
+});
+
+// The markup of StoryGraph's "View all" content warnings page (The Name of
+// the Rose, November 2026), cut to a few warnings per level, with the counts
+// the page gave them.
+const chip = (name: string, count: number, id: number) =>
+  `<div class='text-xs text-darkestGrey rounded-md py-1 px-2 cursor-pointer inline-block mr-2 mb-3'><a href="/book_reviews/aed25539-9ab5-4c20-9b75-c19fe861425d/content_warning/${id}">${name} (${count})</a></div>`;
+const WARNINGS_HTML = `<main>
+<div class="container mx-auto mt-6 mb-4 max-w-4xl px-1"> <h1 class="section-heading">Content Warnings</h1></div>
+<div class="container mx-auto mt-6 mb-4 max-w-4xl px-1">
+<p class="font-semibold mb-4">Author-approved</p>
+<div class="standard-pane"><p class="mb-2 italic">This book doesn't have any content warnings submitted by the author yet!</p></div>
+<p class="font-semibold mt-6 mb-4">User-submitted</p>
+<div class="standard-pane">
+<p class="my-2 font-semibold">Graphic</p>
+${chip("Religious bigotry", 43, 40)}${chip("Death", 38, 14)}${chip("Murder", 38, 70)}${chip("Homophobia", 12, 26)}${chip("Suicide", 11, 49)}${chip("Antisemitism", 2, 3)}${chip("Classism", 2, 61)}
+<p class="mt-4 my-2 font-semibold">Moderate</p>
+${chip("Homophobia", 37, 26)}${chip("Suicide", 23, 49)}${chip("Murder", 16, 70)}${chip("Religious bigotry", 13, 40)}${chip("Death", 13, 14)}${chip("Antisemitism", 6, 3)}
+<p class="mt-4 my-2 font-semibold">Minor</p>
+${chip("Antisemitism", 10, 3)}${chip("Islamophobia", 10, 28)}${chip("Religious bigotry", 3, 40)}${chip("Murder", 2, 70)}
+</div></div></main>`;
+
+describe("parseStoryGraphContentWarnings", () => {
+  it("puts each warning under the level most readers chose, most reported first", () => {
+    expect(parseStoryGraphContentWarnings(WARNINGS_HTML)).toEqual({
+      contentWarnings:
+        "Religious bigotry, Murder, Death, Homophobia, Suicide, Antisemitism, Islamophobia",
+      contentWarningsGraphic: "Religious bigotry, Murder, Death",
+      contentWarningsModerate: "Homophobia, Suicide",
+      contentWarningsMinor: "Antisemitism, Islamophobia",
+    });
+  });
+
+  it("leaves out warnings a tenth as many readers reported as the top one", () => {
+    // Classism: 2 reports against Religious bigotry's 59.
+    const warnings = parseStoryGraphContentWarnings(WARNINGS_HTML);
+    expect(warnings.contentWarnings).not.toContain("Classism");
+  });
+
+  it("files a warning under the more serious level on a tie", () => {
+    const html = `<p>User-submitted</p><p class="my-2 font-semibold">Graphic</p>${chip("War", 5, 1)}<p class="my-2 font-semibold">Moderate</p>${chip("War", 5, 1)}`;
+    expect(parseStoryGraphContentWarnings(html)).toMatchObject({
+      contentWarningsGraphic: "War",
+      contentWarningsModerate: "",
+    });
+  });
+
+  it("gives nothing for a page without warnings", () => {
+    expect(parseStoryGraphContentWarnings("")).toEqual({});
+    expect(
+      parseStoryGraphContentWarnings(
+        "<main><p>User-submitted</p><div class='standard-pane'></div></main>",
+      ),
+    ).toEqual({});
   });
 });

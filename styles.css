@@ -836,52 +836,60 @@ body.is-mobile .modal.calibre-browse-modal {
   transform: translateY(-1px);
 }
 
-.book-source-badge--goodreads {
-  background: linear-gradient(135deg, #c07a40 0%, #8b5a2b 100%);
+/* One solid colour per source, with white text. Each colour is dark enough
+   for white text to pass WCAG AA (at least 4.7:1) and light enough to stand
+   out from a dark list (at least 3:1 on #1e1e1e to #323232). The rules are
+   scoped to the badge row: `.book-text-info span` would otherwise grey the
+   text, as it did before. */
+.book-source-badges .book-source-badge,
+.book-source-badges .book-search-plugin__badge {
   color: #ffffff;
+  background-image: none;
   border: none;
 }
 
-.book-source-badge--google {
-  background: linear-gradient(135deg, #1a73e8 0%, #1557b0 100%);
-  color: #ffffff;
-  border: none;
+.book-source-badges .book-source-badge--goodreads {
+  background-color: #a66327;
 }
 
-.book-source-badge--openlibrary {
-  background: linear-gradient(135deg, #e8511a 0%, #b03d14 100%);
-  color: #ffffff;
-  border: none;
+.book-source-badges .book-source-badge--google {
+  background-color: #206ee3;
 }
 
-.book-source-badge--storygraph {
-  background: linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%);
-  color: #ffffff;
-  border: none;
+.book-source-badges .book-source-badge--openlibrary {
+  background-color: #ce4217;
 }
 
-.book-source-badge--calibre {
-  background: linear-gradient(135deg, #16a34a 0%, #116e33 100%);
-  color: #ffffff;
-  border: none;
+.book-source-badges .book-source-badge--storygraph {
+  background-color: #8d52e0;
 }
 
-.book-source-badge--fable {
-  background: linear-gradient(135deg, #0d7663 0%, #064e42 100%);
-  color: #ffffff;
-  border: none;
+.book-source-badges .book-source-badge--calibre {
+  background-color: #17843f;
 }
 
-.book-source-badge--hardcover {
-  background: linear-gradient(135deg, #e0457b 0%, #a83258 100%);
-  color: #ffffff;
-  border: none;
+.book-source-badges .book-source-badge--fable {
+  background-color: #0e826f;
 }
 
-.book-source-badge--librarything {
-  background: linear-gradient(135deg, #0e7490 0%, #0c4a6e 100%);
-  color: #ffffff;
-  border: none;
+.book-source-badges .book-source-badge--hardcover {
+  background-color: #d33167;
+}
+
+.book-source-badges .book-source-badge--librarything {
+  background-color: #0d7ca4;
+}
+
+.book-source-badges .book-source-badge--loc {
+  background-color: #67738b;
+}
+
+.book-source-badges .vault-badge {
+  background-color: #178444;
+}
+
+.book-source-badges .editions-badge {
+  background-color: #6d63d8;
 }
 
 /* =============================================
@@ -1126,12 +1134,6 @@ body.is-mobile .book-search-input-container {
   display: flex;
   align-items: center;
   gap: 4px;
-}
-
-.book-source-badge--loc {
-  background-color: var(--background-secondary-alt);
-  color: var(--text-muted);
-  border: var(--border-width) solid var(--background-modifier-border);
 }
 
 /* Accuracy Suite Modals */
@@ -1888,4 +1890,87 @@ body.is-mobile
 .bsp-support-button-icon svg {
   width: var(--icon-s);
   height: var(--icon-s);
+}
+
+/* ── Settings: the Properties page ───────────────────────────────────── */
+/* The order list: one line per property, its arrows at the end. */
+.bsp-property-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--size-4-2);
+  padding: var(--size-4-1);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+}
+
+.bsp-property-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  padding: 2px var(--size-4-1) 2px var(--size-4-2);
+  border-radius: var(--radius-s);
+}
+
+.bsp-property-entry:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+.bsp-property-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bsp-property-kind {
+  flex: 0 1 auto;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  text-align: end;
+}
+
+.bsp-property-move {
+  display: flex;
+  flex: none;
+}
+
+/* A finger-sized target for each arrow on a phone. */
+body.is-phone .bsp-property-move .clickable-icon {
+  padding: var(--size-4-2);
+}
+
+/* An arrow that cannot move its property further. */
+.bsp-property-move .clickable-icon.is-disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.bsp-property-empty {
+  padding: var(--size-4-2);
+  color: var(--text-muted);
+}
+
+/* A value's row: where it comes from, what it needs, its property name. */
+.bsp-property-from .book-source-badge {
+  margin-top: 6px;
+}
+
+.bsp-property-made {
+  display: inline-block;
+  margin-top: 4px;
+  font-style: italic;
+}
+
+.bsp-property-needs,
+.bsp-property-key {
+  margin-top: 4px;
+}
+
+.bsp-property-key {
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+}
+
+.setting-item.bsp-property-warning .setting-item-name {
+  color: var(--text-warning);
 }

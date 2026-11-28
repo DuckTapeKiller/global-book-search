@@ -35,6 +35,22 @@ export interface Book {
   moods?: string;
   pace?: string;
 
+  // Content warnings readers (and on StoryGraph, authors) reported: all of
+  // them, most serious first ("Violence, Death, Blood"), and StoryGraph's by
+  // how much of the book they take up.
+  contentWarnings?: string;
+  contentWarningsGraphic?: string;
+  contentWarningsModerate?: string;
+  contentWarningsMinor?: string;
+
+  // Set by a search by ISBN: that edition is the one wanted, so a source
+  // must not swap in another (LibraryThing's edition in the reader's language).
+  fromIsbnSearch?: boolean;
+
+  // ISBNs a source lists for the whole work (LibraryThing gives a sample of
+  // five), so global search can match its result to other sources' books.
+  workIsbns?: string[];
+
   // Populated by plugin, not APIs
   tags?: string[];
   localCoverImage?: string;

@@ -94,7 +94,8 @@ export class BookSearchModal extends Modal {
       if (err instanceof ProviderBlockedError) {
         // Keep the modal open, as for an empty result, and explain.
         this.relay.settle(this.service, "failed", err.shortReason);
-        new Notice(err.message, 10_000);
+        const hint = this.plugin.missingSecretHint(err.providerId);
+        new Notice(hint ? `${err.message}\n\n${hint}` : err.message, 15_000);
         return;
       }
       this.callback(err as Error);

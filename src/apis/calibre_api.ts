@@ -1,6 +1,7 @@
 import { Book } from "@models/book.model";
 import { BaseBooksApiImpl } from "@apis/base_api";
 import { httpRequest } from "@utils/http";
+import { isbnFromQuery, toIsbn10, toIsbn13 } from "@utils/existing_note";
 import {
   asRecord,
   getArray,
@@ -8,6 +9,29 @@ import {
   getString,
   getStringArray,
 } from "@utils/json";
+
+/**
+ * The query to send to Calibre's search. Calibre looks in identifiers only
+ * when asked (`isbn:`), so a bare ISBN found nothing; it is asked for in both
+ * its 13- and 10-digit forms, whichever the library holds.
+ */
+export function calibreSearchQuery(query: string): string {
+  const isbn13 = toIsbn13(isbnFromQuery(query));
+  if (!isbn13) return query;
+  const isbn10 = toIsbn10(isbn13);
+  return isbn10 ? `isbn:${isbn13} or isbn:${isbn10}` : `isbn:${isbn13}`;
+}
+
+/**
+ * A category name as Calibre's content server addresses it: hex-encoded
+ * UTF-8 ("tags" → "74616773", as its own /ajax/categories lists them). The
+ * plain name answers 404, which left the Browse window empty.
+ */
+export function calibreCategoryKey(category: string): string {
+  return Array.from(new TextEncoder().encode(category))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
 
 interface CalibreLibraryInfo {
   tags: string[];
@@ -28,7 +52,7 @@ export class CalibreApi implements BaseBooksApiImpl {
       // Use Calibre's AJAX search endpoint
       // GET /ajax/search?query={query}
       const validLibraryId = encodeURIComponent(this.libraryId || "calibre");
-      const searchUrl = `${this.serverUrl}/ajax/search?query=${encodeURIComponent(query)}&library_id=${validLibraryId}`;
+      const searchUrl = `${this.serverUrl}/ajax/search?query=${encodeURIComponent(calibreSearchQuery(query))}&library_id=${validLibraryId}`;
 
       const searchRes = await httpRequest(
         {
@@ -113,7 +137,7 @@ export class CalibreApi implements BaseBooksApiImpl {
   ): Promise<Array<{ name: string; count?: number }>> {
     try {
       const validLibraryId = this.libraryId || "calibre";
-      const url = `${this.serverUrl}/ajax/category/${category}/${validLibraryId}`;
+      const url = `${this.serverUrl}/ajax/category/${calibreCategoryKey(category)}/${validLibraryId}`;
 
       const res = await httpRequest(
         {

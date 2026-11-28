@@ -1,11 +1,14 @@
 import { Book } from "@models/book.model";
 import { BaseBooksApiImpl } from "@apis/base_api";
-import { httpRequest } from "@utils/http";
+import { httpRequest, ProviderBlockedError } from "@utils/http";
+import { isbnFromQuery, normalizeIsbn, toIsbn13 } from "@utils/existing_note";
+import { sameTitle } from "@utils/editions";
 import {
   asRecord,
   getArray,
   getNumber,
   getPath,
+  getProp,
   getString,
   getStringArray,
   toErrorMessage,
@@ -18,6 +21,9 @@ import {
 //   • The Wayback Machine (archive.org)     → work_id → archived work page (CK)
 const TALPA_API = "https://www.librarything.com/api/talpa.php";
 const WAYBACK_AVAIL = "https://archive.org/wayback/available";
+// The archive's capture index: it answers when the availability lookup
+// gives up.
+const WAYBACK_CDX = "https://web.archive.org/cdx/search/cdx";
 const LT_WORK = "https://www.librarything.com/work";
 // Page count + publisher aren't on the work page (they're edition-specific);
 // OpenLibrary resolves them from the ISBN Talpa returns (open, no Cloudflare).
@@ -71,9 +77,45 @@ export const CK_FIELD_BY_LABEL: Record<string, keyof Book> = {
   "last words": "lastWords",
   quotations: "quotes",
   dedication: "dedication",
+  blurbers: "blurbers",
   "original language": "originalLanguage",
   "related movies": "relatedMovies",
 };
+
+// Pages archived before LibraryThing's 2024 redesign keep Common Knowledge in
+// `fwikiField` cells named by field, one `fwikiAtomicValue` per value.
+export const CK_FIELD_BY_NAME: Record<string, keyof Book> = {
+  canonicaltitle: "title",
+  originaltitle: "originalTitle",
+  originalpublicationdate: "publishDate",
+  characternames: "characters",
+  placesmentioned: "places",
+  events: "events",
+  firstwords: "firstWords",
+  lastwords: "lastWords",
+  quotations: "quotes",
+  dedication: "dedication",
+  blurbers: "blurbers",
+  originallanguage: "originalLanguage",
+  movies: "relatedMovies",
+};
+
+/**
+ * Fields that are lists of names, whose values are joined with "; " as
+ * LibraryThing writes them. The others are passages (several first words in
+ * different translations, several quotations), joined with " | " so each
+ * stays whole.
+ */
+const CK_LIST_FIELDS = new Set<keyof Book>([
+  "characters",
+  "places",
+  "events",
+  "blurbers",
+  "relatedMovies",
+]);
+
+/** What separates the values of a passage field such as `{{quotes}}`. */
+export const CK_PASSAGE_SEPARATOR = " | ";
 
 const NAMED_ENTITIES: Record<string, string> = {
   agrave: "à",
@@ -134,12 +176,52 @@ function decodeEntities(value: string): string {
     });
 }
 
-/** Strip all tags from an HTML fragment and return clean, collapsed text. */
+/**
+ * Strip all tags from an HTML fragment and return clean, collapsed text. A
+ * tag ends at the first `>` outside quotes: LibraryThing puts markup inside
+ * some attributes (a related movie's link holds its own year links).
+ */
 export function stripTags(html: string): string {
-  return decodeEntities(html.replace(/<[^>]*>/g, " "))
+  return decodeEntities(html.replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, " "))
     .replace(/\s+/g, " ")
     .replace(/\s+([;,.:!?])/g, "$1")
     .trim();
+}
+
+/**
+ * One Common Knowledge value as text. Spoiler prompts ("Click to show") and
+ * the "… show all" break in a long value go, and the hidden rest is joined
+ * back without a gap ("there are a" + "lso visions"). Year links after a
+ * date or an event go too ("1983 (English translation) (English
+ * translation)"), except for movies, where the year is all they say:
+ * "Le procès (1962 | IMDb)" becomes "Le procès (1962)".
+ */
+function ckValueText(html: string, field: keyof Book): string {
+  let value = html
+    .replace(/<span[^>]*class=["']note["'][^>]*>[\s\S]*?<\/span>/gi, "")
+    .replace(/<a[^>]*showHiddenfieldcontent[^>]*>[\s\S]*?<\/a>/gi, "")
+    .replace(/<span[^>]*class=["']hid["'][^>]*>/gi, "");
+  if (field !== "relatedMovies") {
+    value = value.replace(
+      /<span[^>]*class=["']fwikiAutoLinks["'][^>]*>[\s\S]*?<\/span>/gi,
+      "",
+    );
+  }
+  let text = stripTags(value);
+  if (field === "relatedMovies") {
+    text = text
+      .replace(/\(\s*(\d{4})\s*[|∙·]\s*IMDb\s*\)/gi, "($1)")
+      .replace(/\(\s*IMDb\s*\)/gi, "")
+      .replace(/\s+([;,])/g, "$1")
+      .trim();
+  }
+  return text;
+}
+
+/** Several values of one field as one string (see `CK_LIST_FIELDS`). */
+function joinCkValues(values: string[], field: keyof Book): string {
+  const kept = values.map((v) => v.trim()).filter(Boolean);
+  return kept.join(CK_LIST_FIELDS.has(field) ? "; " : CK_PASSAGE_SEPARATOR);
 }
 
 function metaContent(html: string, property: string): string {
@@ -151,13 +233,18 @@ function metaContent(html: string, property: string): string {
   return m ? decodeEntities(m[1]) : "";
 }
 
-/** Parse the Common Knowledge `<dl>` (English labels) into Book fields. */
+/**
+ * Parse a work page's Common Knowledge into Book fields. Pages from after
+ * LibraryThing's 2024 redesign hold it in a `<dl>` with English labels; older
+ * ones, which are all the Wayback Machine has of many books, in `fwikiField`
+ * cells. Both are read.
+ */
 export function parseCommonKnowledge(
   html: string,
 ): Partial<Record<keyof Book, string>> {
-  const out: Partial<Record<keyof Book, string>> = {};
   const idx = html.indexOf("newwork_ck_table");
-  if (idx === -1) return out;
+  if (idx === -1) return parseLegacyCommonKnowledge(html);
+  const out: Partial<Record<keyof Book, string>> = {};
   const dl = html.slice(idx).match(/<dl[^>]*>([\s\S]*?)<\/dl>/i);
   if (!dl) return out;
 
@@ -167,15 +254,41 @@ export function parseCommonKnowledge(
     const label = stripTags(m[1]).replace(/\*+$/, "").trim().toLowerCase();
     const field = CK_FIELD_BY_LABEL[label];
     if (!field || out[field]) continue;
-    // Drop the "click to reveal" spoiler prompt before hidden last-words text.
-    const ddHtml = m[2].replace(
-      /<span[^>]*class="note"[^>]*>[\s\S]*?<\/span>/i,
-      "",
+    // Several values of a row are separated by rules.
+    const value = joinCkValues(
+      m[2].split(/<hr\s*\/?>/i).map((part) => ckValueText(part, field)),
+      field,
     );
-    const value = stripTags(ddHtml);
     if (value) out[field] = value;
   }
   return out;
+}
+
+/** Common Knowledge as pages archived before the 2024 redesign hold it. */
+export function parseLegacyCommonKnowledge(
+  html: string,
+): Partial<Record<keyof Book, string>> {
+  const out: Partial<Record<keyof Book, string>> = {};
+  const cellRe =
+    /<td class=['"]fwikiField[^'"]*['"][^>]*?fieldName\s*=\s*['"]([^'"]+)['"][^>]*>([\s\S]*?)<td class=['"]fwikiItemControls['"]/gi;
+  let m: RegExpExecArray | null;
+  while ((m = cellRe.exec(html)) !== null) {
+    const field = CK_FIELD_BY_NAME[m[1].toLowerCase()];
+    if (!field || out[field]) continue;
+    const values = [
+      ...m[2].matchAll(
+        /<div class=["']fwikiAtomicValue["'][^>]*>([\s\S]*?)<\/div>/gi,
+      ),
+    ].map((v) => ckValueText(v[1], field));
+    const value = joinCkValues(values, field);
+    if (value) out[field] = value;
+  }
+  return out;
+}
+
+/** Whether a work page has a Common Knowledge section in either layout. */
+export function hasCommonKnowledge(html: string): boolean {
+  return /newwork_ck_table|class=['"]fwikiField/.test(html);
 }
 
 /** Genres from the Classifications section. */
@@ -235,30 +348,104 @@ export function parseWorkPage(html: string, link: string): Book {
   return book;
 }
 
-/** Map a Talpa Search JSON payload into Book stubs (title + work_id + ISBN). */
-export function parseTalpaResults(json: unknown): Book[] {
+/**
+ * Talpa answering with an error instead of results, as an error to show the
+ * user (a token LibraryThing does not know, the day's 50 free searches used
+ * up), or null when it answered with results.
+ */
+export function talpaRefusal(json: unknown): ProviderBlockedError | null {
+  const error = getPath(json, ["error"]);
+  if (error === undefined || error === null) return null;
+  const code = getNumber(getProp(error, "code"));
+  const wording = getString(getProp(error, "wording"));
+  const message =
+    code === 2
+      ? "LibraryThing did not accept your API token (it does not exist or was deleted). Copy it again from librarything.com/developer/tokens, signed in to your LibraryThing account, and paste it under Settings → Global Book Search → Sources → LibraryThing."
+      : code === 101
+        ? "LibraryThing's free API token allows 50 searches a day, and today's are used up. Try again tomorrow."
+        : code === 102
+          ? "LibraryThing allows one search a second. Wait a moment and search again."
+          : `LibraryThing could not search (${wording || `error ${code ?? "unknown"}`}).`;
+  return new ProviderBlockedError("librarything", 200, 0, {
+    message,
+    shortReason:
+      code === 2 ? "token refused" : code === 101 ? "daily limit" : "busy",
+  });
+}
+
+/**
+ * Map a Talpa Search JSON payload into Book stubs (title + work_id + ISBN).
+ * For a search by ISBN (`isbn13`), only works that list that ISBN are kept,
+ * and the book takes that ISBN: Talpa searches the number as text and can
+ * rank another book first (Baudelaire's Selected Poems for Penguin's Crime
+ * and Punishment, 9780140449136), whose Common Knowledge would then fill the
+ * note.
+ */
+export function parseTalpaResults(json: unknown, isbn13 = ""): Book[] {
+  return parseTalpaWorks(json, isbn13).map((work) => work.book);
+}
+
+/**
+ * Talpa's works as Book stubs, each with the ISBNs Talpa lists for it (a
+ * sample of five, not all of the work's editions).
+ */
+export function parseTalpaWorks(
+  json: unknown,
+  isbn13 = "",
+): Array<{ book: Book; isbns: string[] }> {
   const list = getArray(getPath(json, ["response", "resultlist"]));
-  const books: Book[] = [];
+  const works: Array<{ book: Book; isbns: string[] }> = [];
   for (const item of list) {
     const rec = asRecord(item);
     const id = getNumber(rec.work_id);
     if (!id) continue;
     const workId = String(id);
     const isbns = getStringArray(rec.isbns);
+    if (isbn13 && !isbns.includes(isbn13)) continue;
     const book = emptyBook();
-    book.title = getString(rec.title);
+    book.title = decodeEntities(getString(rec.title));
     book.sourceProvider = "librarything";
     book.sourceId = workId;
     book.link = `${LT_WORK}/${workId}`;
     book.previewLink = book.link;
-    if (isbns.length) {
-      book.isbn13 = isbns[0];
-      book.isbn = isbns[0];
-      book.coverUrl = `https://covers.openlibrary.org/b/isbn/${isbns[0]}-L.jpg`;
+    if (isbns.length) book.workIsbns = isbns;
+    const isbn = isbn13 || isbns[0];
+    if (isbn13) book.fromIsbnSearch = true;
+    if (isbn) {
+      book.isbn13 = isbn;
+      book.isbn = isbn;
+      book.coverUrl = `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg`;
     }
-    books.push(book);
+    works.push({ book, isbns });
   }
-  return books;
+  return works;
+}
+
+/**
+ * The work, among Talpa's answer to a search by title and author, that a book
+ * another source found belongs to: the one listing its ISBN, else the first
+ * with the same title. The stub takes the book's ISBN, so its edition is the
+ * one read.
+ */
+export function pickTalpaWork(
+  json: unknown,
+  title: string,
+  isbn: string,
+): Book | null {
+  const isbn13 = toIsbn13(normalizeIsbn(isbn));
+  const works = parseTalpaWorks(json);
+  const work =
+    (isbn13 && works.find((w) => w.isbns.includes(isbn13))) ||
+    works.find((w) => sameTitle(w.book.title, title));
+  if (!work) return null;
+  if (!isbn13) return work.book;
+  return {
+    ...work.book,
+    isbn13,
+    isbn: isbn13,
+    coverUrl: `https://covers.openlibrary.org/b/isbn/${isbn13}-L.jpg`,
+    fromIsbnSearch: true,
+  };
 }
 
 export interface OpenLibraryExtra {
@@ -379,9 +566,128 @@ function parseJson(text: string): unknown {
   }
 }
 
+/**
+ * The newest capture's timestamp in a CDX answer (`output=json`): a header
+ * row, then one row per capture, oldest first.
+ */
+export function newestCdxTimestamp(json: unknown): string {
+  const rows = getArray(json);
+  for (let i = rows.length - 1; i >= 1; i--) {
+    const stamp = getString(getArray(rows[i])[0]);
+    if (/^\d{14}$/.test(stamp)) return stamp;
+  }
+  return "";
+}
+
+/** Words for the HTTP status the Wayback Machine answered with. */
+function waybackStatusProblem(status: number): string {
+  return status === 429
+    ? "the Wayback Machine is limiting requests (HTTP 429); try again in a few minutes"
+    : `the Wayback Machine answered HTTP ${status}`;
+}
+
+/**
+ * The newest archived copy of a LibraryThing work page, or why there is none
+ * to read: no copy, a Wayback error, or a copy without Common Knowledge.
+ * LibraryThing's own pages refuse automated requests, so the archive is the
+ * only way to its Common Knowledge.
+ */
+export async function fetchArchivedWorkPage(
+  id: string,
+): Promise<{ html: string; timestamp: string; problem: string }> {
+  // Never cached: the lookup often answers "no copy" because it timed out
+  // itself ({"archived_snapshots": {}, "error": {"code": "timeout"}}), and a
+  // cached answer would keep the book without Common Knowledge.
+  const availRes = await httpRequest(
+    {
+      url: `${WAYBACK_AVAIL}?url=${encodeURIComponent(
+        `librarything.com/work/${id}`,
+      )}`,
+      method: "GET",
+    },
+    {
+      providerId: "librarything",
+      purpose: "wayback-lookup",
+      bypassCache: true,
+    },
+  );
+  let timestamp =
+    availRes.status === 200
+      ? getString(
+          getPath(parseJson(availRes.text || ""), [
+            "archived_snapshots",
+            "closest",
+            "timestamp",
+          ]),
+        )
+      : "";
+  if (!timestamp) {
+    // The capture index answers when the lookup does not.
+    const cdxRes = await httpRequest(
+      {
+        url: `${WAYBACK_CDX}?url=${encodeURIComponent(
+          `librarything.com/work/${id}`,
+        )}&filter=statuscode:200&fl=timestamp&output=json&limit=-1`,
+        method: "GET",
+      },
+      {
+        providerId: "librarything",
+        purpose: "wayback-cdx",
+        bypassCache: true,
+      },
+    );
+    if (cdxRes.status === 200) {
+      timestamp = newestCdxTimestamp(parseJson(cdxRes.text || ""));
+    } else if (availRes.status !== 200) {
+      return {
+        html: "",
+        timestamp: "",
+        problem: waybackStatusProblem(availRes.status),
+      };
+    }
+  }
+  if (!timestamp) {
+    return {
+      html: "",
+      timestamp: "",
+      problem:
+        "the Wayback Machine has no copy of this book's LibraryThing page",
+    };
+  }
+
+  // `id_` returns the original (un-rewritten) page bytes.
+  const res = await httpRequest(
+    {
+      url: `https://web.archive.org/web/${timestamp}id_/https://www.librarything.com/work/${id}`,
+      method: "GET",
+      headers: { "User-Agent": USER_AGENT },
+    },
+    { providerId: "librarything", purpose: "wayback-work" },
+  );
+  if (res.status !== 200) {
+    return { html: "", timestamp, problem: waybackStatusProblem(res.status) };
+  }
+  const html = res.text || "";
+  if (!hasCommonKnowledge(html)) {
+    return {
+      html,
+      timestamp,
+      problem: `the Wayback Machine's copy of this book's LibraryThing page (${timestamp.slice(0, 8)}) has no Common Knowledge`,
+    };
+  }
+  return { html, timestamp, problem: "" };
+}
+
 export class LibraryThingApi implements BaseBooksApiImpl {
   // OpenLibrary language code to prefer, or "" for English/no localisation.
   private readonly olLanguage: string;
+
+  /**
+   * Why the last `getBook` got no Common Knowledge (first words, quotations,
+   * dedication…), or "" when it did. The note is made either way; this is
+   * what the user is told.
+   */
+  commonKnowledgeProblem = "";
 
   constructor(
     private readonly apiToken: string,
@@ -395,25 +701,51 @@ export class LibraryThingApi implements BaseBooksApiImpl {
     return (this.apiToken || "").trim();
   }
 
+  /** Talpa's answer to a search, or its refusal thrown as an error. */
+  private async searchTalpa(query: string): Promise<unknown> {
+    const url = `${TALPA_API}?search=${encodeURIComponent(
+      query,
+    )}&token=${encodeURIComponent(this.token)}&limit=20`;
+    const res = await httpRequest(
+      { url, method: "GET", headers: { "User-Agent": USER_AGENT } },
+      { providerId: "librarything", purpose: "search" },
+    );
+    const json = parseJson(res.text || "");
+    const refusal = talpaRefusal(json);
+    if (refusal) throw refusal;
+    return json;
+  }
+
+  /**
+   * The LibraryThing work of a book another source found (global search).
+   * Talpa matches words, not ISBNs: asked for 9781400079278 (Kafka on the
+   * Shore) it answers 1Q84 and a cookery book. So it is asked for the title
+   * and author, and only a work listing the ISBN or with the same title is
+   * taken; never another book.
+   */
+  async findWork(book: Book, isbn: string): Promise<Book | null> {
+    if (!this.token || !book.title) return null;
+    const json = await this.searchTalpa(
+      `${book.title} ${book.author || ""}`.trim(),
+    );
+    return pickTalpaWork(json, book.title, isbn);
+  }
+
   async getByQuery(query: string): Promise<Book[]> {
     if (!this.token) return [];
     try {
-      const url = `${TALPA_API}?search=${encodeURIComponent(
-        query,
-      )}&token=${encodeURIComponent(this.token)}&limit=20`;
-      const res = await httpRequest(
-        { url, method: "GET", headers: { "User-Agent": USER_AGENT } },
-        { providerId: "librarything", purpose: "search" },
-      );
-      const json = parseJson(res.text || "");
-      return parseTalpaResults(json);
+      const json = await this.searchTalpa(query);
+      return parseTalpaResults(json, toIsbn13(isbnFromQuery(query)));
     } catch (error) {
+      // A refused token or a used-up day is news, not an empty result.
+      if (error instanceof ProviderBlockedError) throw error;
       console.warn("LibraryThing (Talpa) search error", error);
       return [];
     }
   }
 
   async getBook(book: Book): Promise<Book> {
+    this.commonKnowledgeProblem = "";
     const id = book.sourceId;
     if (!id) return book;
     const isbn = book.isbn13 || book.isbn || "";
@@ -423,9 +755,11 @@ export class LibraryThingApi implements BaseBooksApiImpl {
       // firing them together gets one of them throttled.
       const waybackPromise = this.fetchWaybackWork(id, book.link);
       const ol = await this.fetchOpenLibrary(isbn);
-      const localized = ol.workKey
-        ? await this.fetchLocalizedEdition(ol.workKey)
-        : null;
+      // A search by ISBN wants that edition, never one in another language.
+      const localized =
+        ol.workKey && !book.fromIsbnSearch
+          ? await this.fetchLocalizedEdition(ol.workKey)
+          : null;
       const wayback = await waybackPromise;
 
       const result: Book = { ...book };
@@ -496,40 +830,14 @@ export class LibraryThingApi implements BaseBooksApiImpl {
     // Self-contained: archive.org can be flaky, so a failure here must not
     // reject the parallel OpenLibrary fetch — return null and keep going.
     try {
-      // Locate the most recent archived snapshot of the work page.
-      const availRes = await httpRequest(
-        {
-          url: `${WAYBACK_AVAIL}?url=${encodeURIComponent(
-            `librarything.com/work/${id}`,
-          )}`,
-          method: "GET",
-        },
-        { providerId: "librarything", purpose: "wayback-lookup" },
-      );
-      const ts = getString(
-        getPath(parseJson(availRes.text || ""), [
-          "archived_snapshots",
-          "closest",
-          "timestamp",
-        ]),
-      );
-      if (!ts) return null;
-
-      // `id_` returns the original (un-rewritten) page bytes.
-      const archiveUrl = `https://web.archive.org/web/${ts}id_/https://www.librarything.com/work/${id}`;
-      const res = await httpRequest(
-        {
-          url: archiveUrl,
-          method: "GET",
-          headers: { "User-Agent": USER_AGENT },
-        },
-        { providerId: "librarything", purpose: "wayback-work" },
-      );
-      const html = res.text || "";
-      if (!html) return null;
-      return parseWorkPage(html, link || `${LT_WORK}/${id}`);
+      const page = await fetchArchivedWorkPage(id);
+      this.commonKnowledgeProblem = page.problem;
+      return page.html
+        ? parseWorkPage(page.html, link || `${LT_WORK}/${id}`)
+        : null;
     } catch (error) {
       console.warn("LibraryThing Wayback fetch failed", error);
+      this.commonKnowledgeProblem = `the Wayback Machine could not be reached (${toErrorMessage(error)})`;
       return null;
     }
   }
@@ -607,28 +915,20 @@ export async function probeLibraryThing(apiToken?: string): Promise<string> {
     }
   }
 
+  // Read one archived work page (The Trial) the way a note does, so a
+  // Wayback error or a page the parser cannot read shows up here.
   try {
-    const res = await httpRequest(
-      {
-        url: `${WAYBACK_AVAIL}?url=librarything.com/work/2152`,
-        method: "GET",
-      },
-      { providerId: "librarything", purpose: "probe-wayback" },
-    );
-    const ts = getString(
-      getPath(parseJson(res.text || ""), [
-        "archived_snapshots",
-        "closest",
-        "timestamp",
-      ]),
-    );
-    lines.push(
-      ts
-        ? `Wayback detail: OK — snapshot ${ts}`
-        : "Wayback detail: no snapshot",
-    );
+    const page = await fetchArchivedWorkPage("2152");
+    if (page.problem) {
+      lines.push(`Common Knowledge (Wayback): failed — ${page.problem}`);
+    } else {
+      const fields = Object.keys(parseCommonKnowledge(page.html)).length;
+      lines.push(
+        `Common Knowledge (Wayback): OK — ${fields} fields read from the ${page.timestamp.slice(0, 8)} copy`,
+      );
+    }
   } catch (err) {
-    lines.push(`Wayback detail: failed — ${toErrorMessage(err)}`);
+    lines.push(`Common Knowledge (Wayback): failed — ${toErrorMessage(err)}`);
   }
 
   return lines.join("\n");

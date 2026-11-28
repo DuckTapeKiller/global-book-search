@@ -3,7 +3,7 @@
 // Note: This file is mapped to the module name "obsidian" via `jest.config.js`.
 // Do NOT import from "obsidian" within this file, or it will recurse.
 
-import { parse } from "yaml";
+import { stringify, parse } from "yaml";
 
 export type RequestUrlParam = {
   url: string;
@@ -36,6 +36,11 @@ export function requestUrl(
 // Obsidian's parseYaml is the yaml package's parser.
 export function parseYaml(text: string): unknown {
   return parse(text) as unknown;
+}
+
+// And its stringifyYaml the yaml package's writer.
+export function stringifyYaml(value: unknown): string {
+  return stringify(value);
 }
 
 export function normalizePath(path: string): string {

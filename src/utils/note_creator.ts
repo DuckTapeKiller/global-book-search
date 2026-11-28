@@ -1,4 +1,4 @@
-import { App, parseYaml, TFile } from "obsidian";
+import { App, parseYaml, stringifyYaml, TFile } from "obsidian";
 import { Book } from "@models/book.model";
 import { BookSearchPluginSettings } from "@settings/settings";
 import { httpRequest } from "@utils/http";
@@ -9,6 +9,13 @@ import {
   executeInlineScriptsTemplates,
 } from "@utils/template";
 import { applySeriesFields } from "@utils/series";
+import {
+  canvasImageEncoder,
+  coverInFormat,
+  detectImageExtension,
+  ImageEncoder,
+  ImageExtension,
+} from "@utils/images";
 import {
   makeFileName,
   applyDefaultFrontMatter,
@@ -33,6 +40,55 @@ function isBlank(value: unknown): boolean {
     (typeof value === "string" && value.trim() === "") ||
     (Array.isArray(value) && value.length === 0)
   );
+}
+
+/** A note's frontmatter (the YAML between its first two `---` lines) and the rest. */
+function splitNote(text: string): { yaml: string | null; body: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n?---[ \t]*(?:\r?\n|$)/.exec(text);
+  return match
+    ? { yaml: match[1], body: text.slice(match[0].length) }
+    : { yaml: null, body: text };
+}
+
+/**
+ * A book's rendered note put into a note that already has text (the "Insert
+ * the metadata" command), losing nothing: the note's own text follows the new
+ * content, and of its properties, every one with a value stays as it was;
+ * the book fills the empty or missing ones. A note with nothing in it simply
+ * becomes the rendered note.
+ */
+export function mergeIntoExistingNote(
+  rendered: string,
+  existing: string,
+): string {
+  if (!existing.trim()) return rendered;
+  const old = splitNote(existing);
+  const fresh = splitNote(rendered);
+  const oldBody = old.body.trim();
+  const join = (head: string, body: string) =>
+    [head.trimEnd(), body.trim(), oldBody].filter(Boolean).join("\n\n") + "\n";
+
+  if (old.yaml === null || !old.yaml.trim()) {
+    return join(
+      fresh.yaml === null ? "" : `---\n${fresh.yaml}\n---`,
+      fresh.body,
+    );
+  }
+
+  let oldProps: Record<string, unknown>;
+  let newProps: Record<string, unknown>;
+  try {
+    oldProps = (parseYaml(old.yaml) ?? {}) as Record<string, unknown>;
+    newProps = (parseYaml(fresh.yaml ?? "") ?? {}) as Record<string, unknown>;
+  } catch {
+    // Properties that cannot be read are kept exactly as they are.
+    return join(`---\n${old.yaml}\n---`, fresh.body);
+  }
+  const merged: Record<string, unknown> = { ...newProps };
+  for (const [key, value] of Object.entries(oldProps)) {
+    if (!isBlank(value) || !(key in merged)) merged[key] = value;
+  }
+  return join(`---\n${stringifyYaml(merged).trimEnd()}\n---`, fresh.body);
 }
 
 /**
@@ -61,6 +117,7 @@ export class BookNoteCreator {
   constructor(
     private app: App,
     private settings: BookSearchPluginSettings,
+    private readonly encodeImage: ImageEncoder = canvasImageEncoder,
   ) {}
 
   async create(book: Book): Promise<TFile> {
@@ -265,7 +322,7 @@ export class BookNoteCreator {
     baseName: string,
     directory: string,
     imageUrl: string,
-    preferredExtension: "jpg" | "png" | "webp",
+    preferredExtension: ImageExtension,
   ): Promise<string> {
     try {
       const response = await httpRequest(
@@ -288,46 +345,33 @@ export class BookNoteCreator {
         throw new Error(`Failed to download image: ${response.status}`);
       }
 
-      const ext = this.detectImageExtension(
+      // Sources serve covers in their own format (Hardcover, Goodreads and
+      // Open Library send JPEG), so the cover is converted to the format the
+      // settings ask for.
+      const served = detectImageExtension(
+        response.arrayBuffer,
         response.headers || {},
         imageUrl,
         preferredExtension,
       );
-      const imageName = `${baseName}.${ext}`;
+      const cover = await coverInFormat(
+        response.arrayBuffer,
+        served,
+        preferredExtension,
+        this.encodeImage,
+      );
+      const imageName = `${baseName}.${cover.extension}`;
 
-      const imageData = response.arrayBuffer;
       if (directory) {
         await this.ensureFolderExists(directory);
       }
       const filePath = directory ? `${directory}/${imageName}` : imageName;
-      await this.app.vault.adapter.writeBinary(filePath, imageData);
+      await this.app.vault.adapter.writeBinary(filePath, cover.data);
       return `[[${filePath}]]`;
     } catch (error) {
       console.error("Error downloading or saving image:", error);
       return "";
     }
-  }
-
-  private detectImageExtension(
-    headers: Record<string, string>,
-    url: string,
-    fallback: "jpg" | "png" | "webp",
-  ): "jpg" | "png" | "webp" {
-    const contentType =
-      headers["content-type"] || headers["Content-Type"] || "";
-    const ct = contentType.toLowerCase();
-    if (ct.includes("image/webp")) return "webp";
-    if (ct.includes("image/png")) return "png";
-    if (ct.includes("image/jpeg") || ct.includes("image/jpg")) return "jpg";
-
-    // URL hint (best-effort).
-    const match = (url || "").toLowerCase().match(/\.(jpe?g|png|webp)(?:$|\?)/);
-    if (match?.[1]) {
-      const ext = match[1] === "jpeg" ? "jpg" : match[1];
-      if (ext === "jpg" || ext === "png" || ext === "webp") return ext;
-    }
-
-    return fallback;
   }
 
   private async ensureFolderExists(folderPath: string): Promise<void> {

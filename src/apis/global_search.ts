@@ -8,10 +8,11 @@ import { OpenLibraryApi } from "@apis/open_library_api";
 import { GoodreadsApi } from "@apis/goodreads_api";
 import { StoryGraphApi, storyGraphLogin } from "@apis/storygraph_api";
 import { HardcoverApi } from "@apis/hardcover_api";
+import { LibraryThingApi } from "@apis/librarything_api";
 import { scoreBookCandidate } from "@utils/edition_score";
 import { samePerson } from "@utils/contributors";
 import { pickSameEdition, sameTitle } from "@utils/editions";
-import { toIsbn10, toIsbn13 } from "@utils/existing_note";
+import { normalizeIsbn, toIsbn10, toIsbn13 } from "@utils/existing_note";
 import LANGUAGES from "@utils/languages";
 import { getArray, getProp } from "@utils/json";
 
@@ -300,20 +301,88 @@ export async function globalSearch(
     }
   });
 
-  // Deduplicate and Group by "Work" (Title + Author)
+  const finalResults = groupByWork(combinedResults);
+
+  // Mark "In vault" status
+  if (options?.vaultIndex) {
+    finalResults.forEach((work) => {
+      const editions = work._editions || [];
+      const isAnyEditionInVault = editions.some((ed) =>
+        options.vaultIndex?.some(
+          (v) =>
+            (ed.isbn13 && ed.isbn13 === v.isbn13) ||
+            (ed.isbn10 && ed.isbn10 === v.isbn10),
+        ),
+      );
+      if (isAnyEditionInVault) {
+        work._isInVault = true;
+      }
+    });
+  }
+
+  return finalResults;
+}
+
+/** Folds a title for comparing search results: case, accents and spacing. */
+function foldText(text: string): string {
+  return (text || "")
+    .toLowerCase()
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ");
+}
+
+/** Every ISBN a result carries, as ISBN-13: its own and its work's sample. */
+function resultIsbns(book: Book): string[] {
+  return [book.isbn13, book.isbn10, book.isbn, ...(book.workIsbns || [])]
+    .map((isbn) => toIsbn13(normalizeIsbn(isbn)))
+    .filter(Boolean);
+}
+
+/**
+ * Groups the sources' results into one row per book (same title and author),
+ * each row listing the sources that found it and the editions they found.
+ *
+ * LibraryThing's search gives no author, so its results never share a row's
+ * key: they sat apart at the bottom of the list without an author, and a
+ * LibraryThing work could join an unrelated row that also lacked one. A result
+ * without an author joins the row that shares one of its ISBNs, else the only
+ * row with an author and the same title, else stays a row of its own.
+ */
+export function groupByWork(results: BookWithSource[]): BookWithSource[] {
   const workMap = new Map<string, BookWithSource>();
 
-  const normalize = (str: string): string =>
-    (str || "")
-      .toLowerCase()
-      .trim()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/\s+/g, " ");
+  const rowFor = (
+    book: BookWithSource,
+  ): [string, BookWithSource | undefined] => {
+    const title = foldText(book.title);
+    const author = foldText(book.author);
+    if (author) {
+      const key = `${title}|${author}`;
+      return [key, workMap.get(key)];
+    }
+    const rows = [...workMap.values()];
+    const isbns = new Set(resultIsbns(book));
+    const sharesIsbn =
+      isbns.size > 0
+        ? rows.find((row) =>
+            [row, ...(row._editions || [])].some((edition) =>
+              resultIsbns(edition).some((isbn) => isbns.has(isbn)),
+            ),
+          )
+        : undefined;
+    if (sharesIsbn) return ["", sharesIsbn];
+    const sameTitled = rows.filter(
+      (row) => foldText(row.author) && foldText(row.title) === title,
+    );
+    if (sameTitled.length === 1) return ["", sameTitled[0]];
+    const source = `${book._sourceIds[0] || ""}:${book.sourceId || workMap.size}`;
+    return [`${title}|?${source}`, undefined];
+  };
 
-  combinedResults.forEach((book) => {
-    const key = `${normalize(book.title)}|${normalize(book.author)}`;
-    const existing = workMap.get(key);
+  results.forEach((book) => {
+    const [key, existing] = rowFor(book);
 
     if (existing) {
       // Merge source info
@@ -327,8 +396,11 @@ export async function globalSearch(
         }
       });
 
-      // Track distinct editions (different ISBNs)
-      if (book.isbn13 || book.isbn10) {
+      // Track distinct editions (different ISBNs). A result without an author
+      // only lends its source: LibraryThing's ISBN is one of a work's sample,
+      // not an edition it found, and as a choice in the edition picker its
+      // blank author would replace the book's.
+      if (foldText(book.author) && (book.isbn13 || book.isbn10)) {
         if (!existing._editions) existing._editions = [];
         const isNewEdition = !existing._editions.some(
           (e) =>
@@ -356,26 +428,7 @@ export async function globalSearch(
     }
   });
 
-  const finalResults = Array.from(workMap.values());
-
-  // Mark "In vault" status
-  if (options?.vaultIndex) {
-    finalResults.forEach((work) => {
-      const editions = work._editions || [];
-      const isAnyEditionInVault = editions.some((ed) =>
-        options.vaultIndex?.some(
-          (v) =>
-            (ed.isbn13 && ed.isbn13 === v.isbn13) ||
-            (ed.isbn10 && ed.isbn10 === v.isbn10),
-        ),
-      );
-      if (isAnyEditionInVault) {
-        work._isInVault = true;
-      }
-    });
-  }
-
-  return finalResults;
+  return Array.from(workMap.values());
 }
 
 function upgradeGoogleCover(url: string): string {
@@ -613,21 +666,19 @@ export async function enrichBookByISBN(
 
           if (id === "librarything") {
             // Use the factory so locale + token resolution are applied.
-            // LibraryThing clusters editions by work, so the localised
-            // edition's ISBN may differ from the query ISBN — don't drop on a
-            // mismatch.
+            // Talpa cannot look an ISBN up, so the work is found by the
+            // book's title and author (see LibraryThingApi.findWork).
             const api = factoryServiceProvider(settings, id);
-            const results = await Promise.race([
-              api.getByQuery(isbn),
-              timeoutReject<Book[]>(8000, id),
+            if (!(api instanceof LibraryThingApi)) return null;
+            const work = await Promise.race([
+              api.findWork(book, isbn),
+              timeoutReject<Book | null>(8000, id),
             ]);
-            if (results.length === 0) return null;
-            const full = api.getBook
-              ? await Promise.race([
-                  api.getBook(results[0]),
-                  timeoutReject<Book>(12000, `${id}-getBook`),
-                ])
-              : results[0];
+            if (!work) return null;
+            const full = await Promise.race([
+              api.getBook(work),
+              timeoutReject<Book>(12000, `${id}-getBook`),
+            ]);
             return { book: full, providerId: id };
           }
 
@@ -1127,6 +1178,10 @@ export function mergeWithConflicts(
     "firstPublishDate",
     "moods",
     "pace",
+    "contentWarnings",
+    "contentWarningsGraphic",
+    "contentWarningsModerate",
+    "contentWarningsMinor",
     // Characters and places come from Goodreads and LibraryThing; the rest of
     // LibraryThing's Common Knowledge only from LibraryThing.
     "characters",

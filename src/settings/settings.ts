@@ -1,6 +1,7 @@
 import { replaceDateInString } from "@utils/utils";
 import {
   App,
+  ExtraButtonComponent,
   Menu,
   Notice,
   PluginSettingTab,
@@ -15,6 +16,23 @@ import {
 } from "obsidian";
 import { GLOBAL_SEARCH_SOURCE_LABELS, ServiceProvider } from "@src/constants";
 import languages from "@utils/languages";
+import { FRONTMATTER_TEMPLATES } from "./frontmatter_templates";
+import {
+  addField,
+  detectLanguage,
+  FIELD_GROUPS,
+  FIELDS,
+  FIELDS_BY_ID,
+  fieldState,
+  moveEntry,
+  parseTemplate,
+  propertyName,
+  removeField,
+  TEMPLATE_LANGUAGES,
+  type FieldDef,
+  type FieldSource,
+  type TemplateLanguage,
+} from "./frontmatter_fields";
 import BookSearchPlugin from "../main";
 import { FileNameFormatSuggest } from "./suggesters/FileNameFormatSuggester";
 import { FileSuggest } from "./suggesters/FileSuggester";
@@ -90,233 +108,16 @@ export interface BookSearchPluginSettings {
   coverImageMode: "local" | "remote" | "none";
   coverImageFileExtension: "jpg" | "png" | "webp";
 
+  // The language the Properties page names a value it adds in; "" follows
+  // the frontmatter template's own language.
+  propertyNamesLanguage: string;
+
   // Persisted rolling provider performance history (last few days). Opaque
   // snapshot owned by @utils/provider_history; not user-editable.
   providerHistory?: unknown;
 }
 
-export const FRONTMATTER_TEMPLATES = {
-  Spanish: `---
-Título: {{title}}
-Título original: {{originalTitle}}
-Autor: {{author}}
-Traductor: {{translator}}
-Prólogo: ""
-Resumen: "{{description}}"
-Páginas: "{{totalPage}}"
-Editorial: {{publisher}}
-Géneros: {{categories}}
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-ASIN: {{asin}}
-Fecha de publicación: {{publishDate}}
-Fecha de lectura: 
-Portada: "{{localCoverImage}}"
-Enlace: {{link}}
-tags: {{tags}}
-Leído: false
----`,
-  English: `---
-Title: {{title}}
-Original title: {{originalTitle}}
-Author: {{author}}
-Translator: {{translator}}
-Prologue: ""
-Description: "{{description}}"
-Total Pages: "{{totalPage}}"
-Publisher: {{publisher}}
-Categories: {{categories}}
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-Asin: {{asin}}
-Published: {{publishDate}}
-Date read:
-Cover: "{{localCoverImage}}"
-Link: {{link}}
-Tags: {{tags}}
-Read: false
----`,
-  French: `---
-Titre: {{title}}
-Titre original: {{originalTitle}}
-Auteur: {{author}}
-Traducteur: {{translator}}
-Prologue: ""
-Description: "{{description}}"
-Nombre total de pages: "{{totalPage}}"
-Éditeur: {{publisher}}
-Catégories: {{categories}}
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-Asin: {{asin}}
-Publié: {{publishDate}}
-Date de lecture: 
-Couverture: "{{localCoverImage}}"
-Lien: {{link}}
-tags: {{tags}}
-Lu: false
----`,
-  German: `---
-Titel: {{title}}
-Originaltitel: {{originalTitle}}
-Autor: {{author}}
-Übersetzer: {{translator}}
-Prolog: ""
-Beschreibung: "{{description}}"
-Gesamtseitenzahl: "{{totalPage}}"
-Verlag: {{publisher}}
-Kategorien: {{categories}}
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-Asin: {{asin}}
-Veröffentlicht: {{publishDate}}
-Lesedatum: 
-Cover: "{{localCoverImage}}"
-Link: {{link}}
-tags: {{tags}}
-Gelesen: false
----`,
-  Italian: `---
-Titolo: {{title}}
-Titolo originale: {{originalTitle}}
-Autore: {{author}}
-Traduttore: {{translator}}
-Prologo: ""
-Descrizione: "{{description}}"
-Pagine totali: "{{totalPage}}"
-Editore: {{publisher}}
-Categorie: {{categories}}
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-Asin: {{asin}}
-Pubblicato: {{publishDate}}
-Data di lettura: 
-Copertina: "{{localCoverImage}}"
-Link: {{link}}
-tags: {{tags}}
-Letto: false
----`,
-  Portuguese: `---
-Título: {{title}}
-Título original: {{originalTitle}}
-Autor: {{author}}
-Tradutor: {{translator}}
-Prólogo: ""
-Descrição: "{{description}}"
-Total de páginas: "{{totalPage}}"
-Editora: {{publisher}}
-Categorias: {{categories}}
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-Asin: {{asin}}
-Publicado: {{publishDate}}
-Data de leitura: 
-Capa: "{{localCoverImage}}"
-Link: {{link}}
-tags: {{tags}}
-Lido: false
----`,
-  Dutch: `---
-Titel: {{title}}
-Oorspronkelijke titel: {{originalTitle}}
-Auteur: {{author}}
-Vertaler: {{translator}}
-Proloog: ""
-Beschrijving: "{{description}}"
-Totaal aantal pagina's: "{{totalPage}}"
-Uitgever: {{publisher}}
-Categorieën: {{categories}}
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-Asin: {{asin}}
-Gepubliceerd: {{publishDate}}
-Gelezen op: 
-Omslag: "{{localCoverImage}}"
-Link: {{link}}
-tags: {{tags}}
-Gelezen: false
----`,
-  Russian: `---
-Название: {{title}}
-Оригинальное название: {{originalTitle}}
-Автор: {{author}}
-Переводчик: {{translator}}
-Пролог: ""
-Описание: "{{description}}"
-Всего страниц: "{{totalPage}}"
-Издатель: {{publisher}}
-Категории: {{categories}}
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-Asin: {{asin}}
-Опубликовано: {{publishDate}}
-Дата прочтения: 
-Обложка: "{{localCoverImage}}"
-Ссылка: {{link}}
-tags: {{tags}}
-Прочитано: false
----`,
-  "Simplified Chinese": `---
-标题: {{title}}
-原标题: {{originalTitle}}
-作者: {{author}}
-译者: {{translator}}
-序言: ""
-描述: "{{description}}"
-总页数: "{{totalPage}}"
-出版社: {{publisher}}
-分类: {{categories}}
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-Asin: {{asin}}
-出版日期: {{publishDate}}
-阅读日期: 
-封面: "{{localCoverImage}}"
-链接: {{link}}
-tags: {{tags}}
-已读: false
----`,
-  Japanese: `---
-タイトル: {{title}}
-原題: {{originalTitle}}
-著者: {{author}}
-翻訳者: {{translator}}
-プロローグ: ""
-説明: "{{description}}"
-総ページ数: "{{totalPage}}"
-出版社: {{publisher}}
-カテゴリ: {{categories}}
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-Asin: {{asin}}
-出版日: {{publishDate}}
-読了日: 
-表紙: "{{localCoverImage}}"
-リンク: {{link}}
-tags: {{tags}}
-読了: false
----`,
-  Korean: `---
-제목: {{title}}
-원제: {{originalTitle}}
-저자: {{author}}
-번역가: {{translator}}
-프롤로그: ""
-설명: "{{description}}"
-총 페이지 수: "{{totalPage}}"
-출판사: "{{publisher}}"
-카테고리: "{{categories}}"
-isbn 10: "{{isbn10}}"
-isbn 13: "{{isbn13}}"
-Asin: "{{asin}}"
-출판일: "{{publishDate}}"
-읽은 날짜: 
-표지: "{{localCoverImage}}"
-링크: "{{link}}"
-tags: {{tags}}
-읽음: false
----`,
-};
+export { FRONTMATTER_TEMPLATES };
 
 export const DEFAULT_SETTINGS: BookSearchPluginSettings = {
   folder: "",
@@ -396,11 +197,15 @@ export const DEFAULT_SETTINGS: BookSearchPluginSettings = {
     places: ["goodreads", "librarything", "primary"],
     moods: ["storygraph", "primary"],
     pace: ["storygraph", "primary"],
+    // StoryGraph's readers file each warning under how much of the book it
+    // takes up; Hardcover's only list them.
+    contentWarnings: ["storygraph", "hardcover", "primary"],
   },
 
   // Cover behavior
   coverImageMode: "local",
   coverImageFileExtension: "jpg",
+  propertyNamesLanguage: "",
 };
 
 // ── Service-performance rendering helpers ──────────────────────────────────
@@ -442,7 +247,13 @@ function absTime(ms: number | undefined): string {
 }
 
 // ── Settings layout ───────────────────────────────────────────────────────
-type SettingsTabId = "notes" | "sources" | "search" | "diagnostics" | "support";
+type SettingsTabId =
+  | "notes"
+  | "properties"
+  | "sources"
+  | "search"
+  | "diagnostics"
+  | "support";
 
 const KOFI_URL = "https://ko-fi.com/ducktapekiller";
 
@@ -753,6 +564,14 @@ export class BookSearchSettingTab extends PluginSettingTab {
         groups: this.notesGroups(),
       },
       {
+        id: "properties",
+        name: "Properties",
+        icon: "list-checks",
+        intro:
+          "Which values new book notes record, in what order, and where each one comes from.",
+        groups: this.propertiesGroups(),
+      },
+      {
         id: "sources",
         name: "Sources",
         icon: "library",
@@ -844,6 +663,252 @@ export class BookSearchSettingTab extends PluginSettingTab {
         ],
       },
     ];
+  }
+
+  // ── Properties ──────────────────────────────────────────────────────────
+
+  /** The order list on the Properties page, redrawn after every change. */
+  private propertyOrderEl: HTMLElement | null = null;
+
+  private propertiesGroups(): Group[] {
+    return [
+      {
+        heading: "Your notes' properties",
+        icon: "list-ordered",
+        rows: [
+          this.templateFileInUseRow(),
+          this.propertyLanguageRow(),
+          this.propertyOrderRow(),
+        ],
+      },
+      ...FIELD_GROUPS.map((group) => ({
+        heading: group.heading,
+        icon: group.icon,
+        rows: FIELDS.filter((field) => field.group === group.id).map((field) =>
+          this.propertyFieldRow(field),
+        ),
+      })),
+    ];
+  }
+
+  /** The language a value switched on is named in. */
+  private propertyLanguage(): TemplateLanguage {
+    const chosen = this.plugin.settings.propertyNamesLanguage;
+    const known = TEMPLATE_LANGUAGES.find((language) => language === chosen);
+    return known ?? detectLanguage(this.plugin.settings.frontmatter);
+  }
+
+  /** Save a changed template and show the new order. */
+  private setFrontmatter(
+    text: string,
+    focus?: { index: number; delta: -1 | 1 },
+  ): void {
+    if (text === this.plugin.settings.frontmatter) return;
+    this.plugin.settings.frontmatter = text;
+    this.save();
+    this.drawPropertyOrder(focus);
+  }
+
+  private templateFileInUseRow(): Row {
+    return {
+      name: "Template file in use",
+      desc: "New notes take their properties from your template file, not from this list.",
+      visible: () => !!this.plugin.settings.templateFile,
+      render: (setting) => {
+        setting.settingEl.addClass("bsp-property-warning");
+        setting.setDesc(
+          `New notes take their properties from ${this.plugin.settings.templateFile}, not from this list. The list changes the frontmatter template under Notes, which notes use when Template file is empty.`,
+        );
+      },
+    };
+  }
+
+  private propertyLanguageRow(): Row {
+    return {
+      name: "Names of new properties",
+      desc: "A value you switch on gets its name in this language. You can rename any property in the frontmatter template under Notes.",
+      aliases: ["Property names", "Language"],
+      render: (setting) => {
+        setting.addDropdown((dropdown) => {
+          const detected = detectLanguage(this.plugin.settings.frontmatter);
+          dropdown.addOption("", `Same as the template (${detected})`);
+          for (const language of TEMPLATE_LANGUAGES) {
+            dropdown.addOption(language, language);
+          }
+          dropdown
+            .setValue(this.plugin.settings.propertyNamesLanguage)
+            .onChange((value) => {
+              this.plugin.settings.propertyNamesLanguage = value;
+              // Every value's row shows the name it would get.
+              this.saveAndRefresh();
+            });
+        });
+      },
+    };
+  }
+
+  private propertyOrderRow(): Row {
+    return {
+      name: "Order",
+      desc: "The properties new notes get, top to bottom.",
+      aliases: ["Move", "Frontmatter"],
+      render: (setting) => {
+        const { settingEl } = setting;
+        settingEl.empty();
+        settingEl.addClass("bsp-block-row", "bsp-property-order");
+        settingEl.createDiv({ cls: "setting-item-name", text: "Order" });
+        settingEl.createDiv({
+          cls: "setting-item-description",
+          text: "The properties new notes get, top to bottom. The arrows move a property up or down, lines you wrote yourself included.",
+        });
+        this.propertyOrderEl = settingEl.createDiv({
+          cls: "bsp-property-list",
+        });
+        this.drawPropertyOrder();
+      },
+    };
+  }
+
+  /** The template's properties in order, each with arrows to move it. */
+  private drawPropertyOrder(focus?: { index: number; delta: -1 | 1 }): void {
+    const list = this.propertyOrderEl;
+    // Drawn before Obsidian puts the row on the page, so not checked for that.
+    if (!list) return;
+    list.empty();
+    const { entries } = parseTemplate(this.plugin.settings.frontmatter);
+    if (entries.length === 0) {
+      list.createDiv({
+        cls: "bsp-property-empty",
+        text: "No properties yet: switch some on below.",
+      });
+      return;
+    }
+    entries.forEach((entry, index) => {
+      const row = list.createDiv({ cls: "bsp-property-entry" });
+      const field = entry.fieldId ? FIELDS_BY_ID.get(entry.fieldId) : undefined;
+      // In a <bdi>, an Arabic or Urdu name reads right to left and still
+      // lines up with the other names.
+      row.createSpan({ cls: "bsp-property-name" }).createEl("bdi", {
+        text: entry.key || entry.lines[0].trim(),
+      });
+      // What the property holds, when its name does not already say so.
+      const kind = field ? field.label : "Your own line";
+      if (kind.toLowerCase() !== entry.key.toLowerCase()) {
+        row.createSpan({ cls: "bsp-property-kind", text: kind });
+      }
+      const buttons = row.createDiv({ cls: "bsp-property-move" });
+      const move = (delta: -1 | 1) => () =>
+        this.setFrontmatter(
+          moveEntry(this.plugin.settings.frontmatter, index, delta),
+          { index: index + delta, delta },
+        );
+      const up = new ExtraButtonComponent(buttons)
+        .setIcon("arrow-up")
+        .setTooltip("Move up")
+        .setDisabled(index === 0)
+        .onClick(move(-1));
+      const down = new ExtraButtonComponent(buttons)
+        .setIcon("arrow-down")
+        .setTooltip("Move down")
+        .setDisabled(index === entries.length - 1)
+        .onClick(move(1));
+      up.extraSettingsEl.setAttr(
+        "aria-label",
+        `Move ${entry.key || "line"} up`,
+      );
+      down.extraSettingsEl.setAttr(
+        "aria-label",
+        `Move ${entry.key || "line"} down`,
+      );
+      // Keep the keyboard on the arrow just used, on the property that moved,
+      // or on its other arrow once it reaches the end.
+      if (focus && index === focus.index) {
+        const pressed = focus.delta === -1 ? up : down;
+        const other = focus.delta === -1 ? down : up;
+        const atEnd =
+          focus.delta === -1 ? index === 0 : index === entries.length - 1;
+        (atEnd ? other : pressed).extraSettingsEl.focus();
+      }
+    });
+  }
+
+  /** What a value needs when every source that has it needs setting up. */
+  private propertyNeeds(field: FieldDef): string {
+    const setup: Partial<Record<FieldSource, string>> = {
+      storygraph: "your StoryGraph login",
+      hardcover: "a Hardcover token",
+      librarything: "a LibraryThing token",
+    };
+    if (field.sources.length === 0) return "";
+    if (field.sources.some((source) => !setup[source])) return "";
+    const needs = field.sources.map((source) => setup[source]).join(" or ");
+    return field.group === "commonKnowledge"
+      ? `Needs ${needs}; read from the Wayback Machine's copy of the book's page.`
+      : `Needs ${needs} (Sources page).`;
+  }
+
+  private propertyFieldRow(field: FieldDef): Row {
+    const sources = field.sources.length
+      ? `From ${field.sources.map((id) => GLOBAL_SEARCH_SOURCE_LABELS[id]).join(", ")}.`
+      : `${field.madeBy ?? ""}.`;
+    return {
+      name: field.label,
+      desc: `${field.desc} ${sources}`,
+      aliases: field.variable ? [`{{${field.id}}}`] : undefined,
+      render: (setting) => {
+        setting.settingEl.addClass("bsp-property-field");
+        const desc = setting.descEl;
+        desc.empty();
+        desc.createDiv({ text: field.desc });
+        const from = desc.createDiv({ cls: "bsp-property-from" });
+        if (field.sources.length) {
+          const badges = from.createSpan({ cls: "book-source-badges" });
+          for (const id of field.sources) {
+            badges.createSpan({
+              cls: `book-source-badge book-source-badge--${id}`,
+              text: GLOBAL_SEARCH_SOURCE_LABELS[id],
+            });
+          }
+        } else {
+          from.createSpan({ cls: "bsp-property-made", text: field.madeBy });
+        }
+        const needs = this.propertyNeeds(field);
+        if (needs) desc.createDiv({ cls: "bsp-property-needs", text: needs });
+        const nameEl = desc.createDiv({ cls: "bsp-property-key" });
+
+        const showName = () => {
+          const template = parseTemplate(this.plugin.settings.frontmatter);
+          const state = fieldState(template, field.id);
+          const own = template.entries.find(
+            (entry) => entry.fieldId === field.id,
+          );
+          nameEl.setText(
+            state === "custom"
+              ? "Used in a line you wrote in the frontmatter template under Notes; change it there."
+              : own
+                ? `Property: ${own.key}`
+                : `Property when switched on: ${propertyName(field.id, this.propertyLanguage())}`,
+          );
+          return state;
+        };
+        const state = showName();
+
+        setting.addToggle((toggle) => {
+          toggle
+            .setValue(state !== "off")
+            .setDisabled(state === "custom")
+            .onChange((on) => {
+              const text = this.plugin.settings.frontmatter;
+              this.setFrontmatter(
+                on
+                  ? addField(text, field.id, this.propertyLanguage())
+                  : removeField(text, field.id),
+              );
+              showName();
+            });
+        });
+      },
+    };
   }
 
   private sourcesGroups(): Group[] {
@@ -1126,7 +1191,7 @@ export class BookSearchSettingTab extends PluginSettingTab {
   /** Where to find which values each source provides. */
   private sourceMapRow(): Row {
     const text: Rich[] = [
-      "Every note starts from the same default set of values: title, authors, translator, publisher, dates, pages, ISBNs, description and cover. The sources provide different values, and some provide more: StoryGraph's moods and pace, Hardcover's characters, LibraryThing's first words and dedication. ",
+      "Every note starts from the same default set of values: title, authors, translator, publisher, dates, pages, ISBNs, description and cover. The sources provide different values, and some provide more: StoryGraph's moods, pace and content warnings, Hardcover's characters, LibraryThing's first words and dedication. ",
       {
         link: "The README lists them by source",
         href: "https://github.com/DuckTapeKiller/global-book-search#what-each-source-provides",
@@ -1183,7 +1248,8 @@ export class BookSearchSettingTab extends PluginSettingTab {
               .setValue(this.plugin.settings[key])
               .onChange((value) => {
                 this.plugin.settings[key] = value ?? "";
-                this.save();
+                // Redraw, so the source's status label follows the link.
+                this.saveAndRefresh();
               }),
           );
         } else {
@@ -1219,18 +1285,33 @@ export class BookSearchSettingTab extends PluginSettingTab {
     };
   }
 
+  /** A token source's status label, including a token this device lacks. */
+  private tokenStatus(providerId: string, stored: string): SourceStatus {
+    if (this.plugin.missingSecretHint(providerId)) {
+      return { kind: "needed", text: "Token not on this device" };
+    }
+    return stored
+      ? { kind: "set", text: "Token saved" }
+      : { kind: "needed", text: "Needs a token" };
+  }
+
   /** The first row of a source: its name, a status label and what it is. */
   private sourceRow(
     name: string,
     icon: IconName,
-    status: SourceStatus,
+    status: SourceStatus | (() => SourceStatus),
     description: readonly Rich[],
   ): Row {
+    // Worked out each time the row is drawn: Obsidian 1.13 builds the rows
+    // once and draws them again, and a token can be linked or a secret added
+    // in between.
+    const current = () => (typeof status === "function" ? status() : status);
     return {
       name,
       desc: plainText(description),
-      aliases: [status.text],
+      aliases: [current().text],
       render: (setting) => {
+        const status = current();
         // A heading on the tabbed page; inside Obsidian's own setting groups
         // (1.13 and later) a heading row loses the row padding, so the name
         // is styled by the class instead.
@@ -1453,8 +1534,8 @@ export class BookSearchSettingTab extends PluginSettingTab {
 
   private coverExtensionRow(): Row {
     return {
-      name: "Cover file extension",
-      desc: "File extension used when saving covers locally.",
+      name: "Cover file format",
+      desc: "Format of the covers saved in your vault. A cover the source serves in another format is converted; on iPhone and iPad, which cannot write WebP, it is kept as it came.",
       render: (setting) => {
         setting.addDropdown((dropdown) =>
           dropdown
@@ -1650,15 +1731,16 @@ export class BookSearchSettingTab extends PluginSettingTab {
   }
 
   private storyGraphRows(): Row[] {
-    const saved =
-      !!this.plugin.settings.storygraphSessionCookie ||
-      !!this.plugin.settings.storygraphRememberToken;
     const heading = this.sourceRow(
       "StoryGraph",
       "trending-up",
-      saved
-        ? { kind: "set", text: "Login saved" }
-        : { kind: "needed", text: "Needs your login" },
+      () =>
+        this.plugin.missingSecretHint("storygraph")
+          ? { kind: "needed", text: "Login not on this device" }
+          : this.plugin.settings.storygraphSessionCookie ||
+              this.plugin.settings.storygraphRememberToken
+            ? { kind: "set", text: "Login saved" }
+            : { kind: "needed", text: "Needs your login" },
       [
         "StoryGraph has no public API and answers only signed-in requests, so the plugin uses your own login: two cookies from your browser.",
       ],
@@ -1787,38 +1869,55 @@ export class BookSearchSettingTab extends PluginSettingTab {
       this.sourceRow(
         "Hardcover",
         "book-marked",
-        this.plugin.settings.hardcoverApiToken
-          ? { kind: "set", text: "Token saved" }
-          : { kind: "needed", text: "Needs a token" },
+        () =>
+          this.tokenStatus("hardcover", this.plugin.settings.hardcoverApiToken),
         ["Hardcover's official API, used with your personal token."],
       ),
       this.secretRow("Hardcover token", "hardcoverApiToken", {
-        placeholder: "eyJhbGci…",
         test: () => this.plugin.checkHardcover(),
       }),
-      this.guideRow("How to get your Hardcover token", [
+      this.guideRow(
+        "How to get your Hardcover token",
         [
-          "Sign in at ",
-          { link: "hardcover.app", href: "https://hardcover.app" },
-          ".",
+          [
+            "Sign in at ",
+            { link: "hardcover.app", href: "https://hardcover.app" },
+            ".",
+          ],
+          [
+            "Open ",
+            {
+              link: "hardcover.app/account/api",
+              href: "https://hardcover.app/account/api",
+            },
+            " (your account settings → Hardcover API) and click ",
+            { strong: "New API Key" },
+            ".",
+          ],
+          [
+            "Give it a name, choose how long it lasts, and tick the scopes ",
+            { code: "read:catalog" },
+            " (searches, books and editions) and ",
+            { code: "read:me" },
+            " (for the Test button).",
+          ],
+          ["Copy the token: Hardcover shows it only once."],
+          [
+            "Click ",
+            { strong: "Link…" },
+            " above, create a secret and paste the token into it.",
+          ],
+          ["Press ", { strong: "Test" }, "."],
         ],
         [
-          "Open ",
-          {
-            link: "hardcover.app/account/api",
-            href: "https://hardcover.app/account/api",
-          },
-          " (Account → API) and copy the token. It works with or without the word ",
-          { code: "Bearer" },
-          " in front.",
+          [
+            "A token stops working on the date chosen for it; Hardcover then refuses it and the plugin says so. Make a new one and paste it into the same secret (Settings → Keychain).",
+          ],
+          [
+            "Obsidian keeps secrets on each device, not in the vault: on another phone or computer, add the token to that device's Keychain too.",
+          ],
         ],
-        [
-          "Click ",
-          { strong: "Link…" },
-          " above, create a secret and paste the token into it.",
-        ],
-        ["Press ", { strong: "Test" }, "."],
-      ]),
+      ),
     ];
   }
 
@@ -1827,9 +1926,11 @@ export class BookSearchSettingTab extends PluginSettingTab {
       this.sourceRow(
         "LibraryThing",
         "bookmark",
-        this.plugin.settings.librarythingApiKey
-          ? { kind: "set", text: "Token saved" }
-          : { kind: "needed", text: "Needs a token" },
+        () =>
+          this.tokenStatus(
+            "librarything",
+            this.plugin.settings.librarythingApiKey,
+          ),
         [
           "LibraryThing's Talpa search, used with your free API token. It also fills the Common Knowledge variables such as ",
           { code: "{{characters}}" },
@@ -1848,15 +1949,15 @@ export class BookSearchSettingTab extends PluginSettingTab {
           [
             "Sign in to ",
             { link: "LibraryThing", href: "https://www.librarything.com" },
-            ", or create a free account.",
+            ", or create a free account. A Talpa Search account is not the same and has no tokens.",
           ],
           [
-            "Open the ",
+            "Open ",
             {
-              link: "Developer Hub",
-              href: "https://www.librarything.com/developer",
+              link: "Your Tokens",
+              href: "https://www.librarything.com/developer/tokens",
             },
-            " while signed in and copy your API token.",
+            " in LibraryThing's Developer Hub while signed in and copy your API token.",
           ],
           [
             "Click ",

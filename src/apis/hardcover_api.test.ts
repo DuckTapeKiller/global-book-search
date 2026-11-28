@@ -2,6 +2,7 @@ import type { RequestUrlResponse } from "obsidian";
 
 const httpRequestMock = jest.fn<Promise<RequestUrlResponse>, unknown[]>();
 jest.mock("@utils/http", () => ({
+  ...jest.requireActual<typeof import("@utils/http")>("@utils/http"),
   httpRequest: (...args: unknown[]) => httpRequestMock(...args),
 }));
 
@@ -14,8 +15,11 @@ import {
   hardcoverDate,
   hardcoverEditionDate,
   hardcoverSeries,
+  hardcoverContentWarnings,
+  hardcoverRefusal,
   hardcoverTags,
 } from "@apis/hardcover_api";
+import { ProviderBlockedError } from "@utils/http";
 
 function jsonResponse(body: unknown): RequestUrlResponse {
   return {
@@ -796,5 +800,77 @@ describe("HardcoverApi.editionsLike", () => {
       await new HardcoverApi("tok").editionsLike(goodreadsEdition),
     ).toEqual([]);
     expect(httpRequestMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("hardcoverContentWarnings", () => {
+  it("keeps every warning, single reports too, most reported first and capitalised", () => {
+    // As Hardcover holds them for A Little Life (counts cut down).
+    const tags = {
+      Genre: [{ tag: "Fiction", count: 40 }],
+      "Content Warning": [
+        { tag: "suicidal thoughts", count: 12 },
+        { tag: "Rape", count: 14 },
+        { tag: "Self harm", count: 13 },
+        { tag: "Animal death", count: 1 },
+        { tag: "self harm", count: 2 },
+      ],
+    };
+    expect(hardcoverContentWarnings(tags)).toEqual([
+      "Rape",
+      "Self harm",
+      "Suicidal thoughts",
+      "Animal death",
+    ]);
+  });
+
+  it("gives nothing for a book without warnings", () => {
+    expect(hardcoverContentWarnings({ Genre: [] })).toEqual([]);
+    expect(hardcoverContentWarnings(null)).toEqual([]);
+  });
+});
+
+// Hardcover's answers to a token it no longer accepts and to a token without
+// the scope a query needs, as its API documents them (November 2026).
+const refused = (status: number, body: unknown): RequestUrlResponse => ({
+  ...jsonResponse(body),
+  status,
+});
+
+describe("hardcoverRefusal", () => {
+  it("says the token was refused, with Hardcover's reason", () => {
+    const error = hardcoverRefusal(401, {
+      error: "invalid_token",
+      error_description: "Invalid or expired token",
+    });
+    expect(error).toBeInstanceOf(ProviderBlockedError);
+    expect(error?.shortReason).toBe("token refused");
+    expect(error?.message).toContain("Invalid or expired token");
+    expect(error?.message).toContain("read:catalog");
+  });
+
+  it("names the missing scope problem", () => {
+    const error = hardcoverRefusal(403, { error: "insufficient_scope" });
+    expect(error?.shortReason).toBe("missing scope");
+    expect(error?.message).toContain("insufficient_scope");
+  });
+
+  it("lets every other answer through", () => {
+    expect(hardcoverRefusal(200, { data: {} })).toBeNull();
+    expect(hardcoverRefusal(500, null)).toBeNull();
+  });
+});
+
+describe("HardcoverApi with a refused token", () => {
+  it("reports the refusal instead of an empty result", async () => {
+    httpRequestMock.mockResolvedValue(
+      refused(401, {
+        error: "invalid_token",
+        error_description: "Invalid or expired token",
+      }),
+    );
+    await expect(
+      new HardcoverApi("expired-token").getByQuery("The Name of the Rose"),
+    ).rejects.toBeInstanceOf(ProviderBlockedError);
   });
 });

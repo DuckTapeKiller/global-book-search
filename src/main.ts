@@ -1,7 +1,7 @@
 import { MarkdownView, Notice, Plugin, TFile } from "obsidian";
 import { factoryServiceProvider } from "@apis/base_api";
 import { CalibreApi } from "@apis/calibre_api";
-import { probeLibraryThing } from "@apis/librarything_api";
+import { LibraryThingApi, probeLibraryThing } from "@apis/librarything_api";
 import { probeHardcover } from "@apis/hardcover_api";
 
 import { BookSearchModal } from "@views/book_search_modal";
@@ -22,7 +22,7 @@ import {
 import { makeFileName } from "@utils/utils";
 import { CursorJumper } from "@utils/cursor_jumper";
 import { Book } from "@models/book.model";
-import { BookNoteCreator } from "@utils/note_creator";
+import { BookNoteCreator, mergeIntoExistingNote } from "@utils/note_creator";
 import {
   BookSearchSettingTab,
   BookSearchPluginSettings,
@@ -42,7 +42,8 @@ import {
 import { VaultIndexEntry, BookEdition } from "@models/accuracy.model";
 import { clearHttpCache, configureHttp } from "@utils/http";
 import { StoryGraphApi, storyGraphLogin } from "@apis/storygraph_api";
-import { resolveSecret } from "@utils/secrets";
+import { isMissingSecret, resolveSecret } from "@utils/secrets";
+import { GLOBAL_SEARCH_SOURCE_LABELS } from "@src/constants";
 import { asRecord, toErrorMessage } from "@utils/json";
 import { loadHistory, serializeHistory } from "@utils/provider_history";
 import {
@@ -384,7 +385,17 @@ export default class BookSearchPlugin extends Plugin {
       `Fetching details from ${label.charAt(0).toUpperCase() + label.slice(1)}…`,
     );
     try {
-      return await api.getBook(book);
+      const full = await api.getBook(book);
+      // LibraryThing's Common Knowledge comes from the Wayback Machine's copy
+      // of the work page; say so when it could not be read, rather than
+      // leaving {{quotes}} and the rest empty without a word.
+      if (api instanceof LibraryThingApi && api.commonKnowledgeProblem) {
+        new Notice(
+          `LibraryThing: the note has no Common Knowledge (first words, quotations, dedication…) because ${api.commonKnowledgeProblem}.`,
+          15_000,
+        );
+      }
+      return full;
     } finally {
       progressModal.close();
     }
@@ -420,13 +431,42 @@ export default class BookSearchPlugin extends Plugin {
       this.app,
       this.settings.hardcoverApiToken,
     );
-    return probeHardcover(token);
+    return this.withSecretHint("hardcover", await probeHardcover(token));
+  }
+
+  /**
+   * A sentence for when a source's setting links to a secret that this
+   * device's Keychain does not have, or "". Obsidian keeps secrets with the
+   * app on each device, so a vault opened elsewhere has the link but not the
+   * token, and the service refuses what is sent instead.
+   */
+  missingSecretHint(providerId: string): string {
+    const stored =
+      providerId === "hardcover"
+        ? [this.settings.hardcoverApiToken]
+        : providerId === "librarything"
+          ? [this.settings.librarythingApiKey]
+          : providerId === "storygraph"
+            ? [
+                this.settings.storygraphSessionCookie,
+                this.settings.storygraphRememberToken,
+              ]
+            : [];
+    if (!stored.some((value) => isMissingSecret(this.app, value))) return "";
+    const label = GLOBAL_SEARCH_SOURCE_LABELS[providerId] || providerId;
+    return `The ${label} setting links to a secret that is not in this device's Keychain (Settings → Keychain): Obsidian keeps secrets on each device, not in the vault. Add it there under the same name, or link it again under Settings → Global Book Search → Sources → ${label}.`;
+  }
+
+  /** A report with the missing-secret sentence first, when there is one. */
+  private withSecretHint(providerId: string, report: string): string {
+    const hint = this.missingSecretHint(providerId);
+    return hint ? `${hint}\n\n${report}` : report;
   }
 
   /** Probe LibraryThing with the saved key; a readable, multi-line report. */
   async checkLibraryThing(): Promise<string> {
     const key = await resolveSecret(this.app, this.settings.librarythingApiKey);
-    return probeLibraryThing(key);
+    return this.withSecretHint("librarything", await probeLibraryThing(key));
   }
 
   /**
@@ -442,11 +482,14 @@ export default class BookSearchPlugin extends Plugin {
     clearHttpCache();
     try {
       const books = await new StoryGraphApi(login).getByQuery("dune");
-      return books.length > 0
-        ? `StoryGraph login works: a test search found ${books.length} books.`
-        : "StoryGraph accepted the request, but a test search found no books. The connection may have failed or StoryGraph may have changed its pages; the developer console has details.";
+      return this.withSecretHint(
+        "storygraph",
+        books.length > 0
+          ? `StoryGraph login works: a test search found ${books.length} books.`
+          : "StoryGraph accepted the request, but a test search found no books. The connection may have failed or StoryGraph may have changed its pages; the developer console has details.",
+      );
     } catch (error) {
-      return toErrorMessage(error);
+      return this.withSecretHint("storygraph", toErrorMessage(error));
     }
   }
 
@@ -470,10 +513,12 @@ export default class BookSearchPlugin extends Plugin {
         return;
       }
 
+      // The note's own text and properties stay: the book's note is put in
+      // front of the text, and fills only properties that are empty.
       const lastLine = editor.lastLine();
       const lastCh = editor.getLine(lastLine).length;
       editor.replaceRange(
-        renderedContents,
+        mergeIntoExistingNote(renderedContents, editor.getValue()),
         { line: 0, ch: 0 },
         { line: lastLine, ch: lastCh },
       );

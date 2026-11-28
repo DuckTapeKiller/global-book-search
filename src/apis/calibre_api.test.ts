@@ -1,7 +1,11 @@
 jest.mock("@utils/http", () => ({ httpRequest: jest.fn() }));
 
 import { httpRequest } from "@utils/http";
-import { CalibreApi } from "@apis/calibre_api";
+import {
+  CalibreApi,
+  calibreCategoryKey,
+  calibreSearchQuery,
+} from "@apis/calibre_api";
 import { Book } from "@models/book.model";
 
 const mockedRequest = httpRequest as jest.Mock;
@@ -61,5 +65,30 @@ describe("CalibreApi series", () => {
   it("leaves the wikilink to the note renderer", async () => {
     const book = await fetchBook({ series: "Discworld", series_index: 1 });
     expect(book.seriesLink).toBeUndefined();
+  });
+});
+
+describe("calibreSearchQuery", () => {
+  it("asks Calibre for an ISBN in both forms", () => {
+    expect(calibreSearchQuery("9788437604183")).toBe(
+      "isbn:9788437604183 or isbn:8437604184",
+    );
+    expect(calibreSearchQuery("isbn:0-15-600131-4")).toBe(
+      "isbn:9780156001311 or isbn:0156001314",
+    );
+  });
+
+  it("leaves other searches alone", () => {
+    expect(calibreSearchQuery("Mort")).toBe("Mort");
+    expect(calibreSearchQuery("authors:Pratchett")).toBe("authors:Pratchett");
+  });
+});
+
+describe("calibreCategoryKey", () => {
+  it("encodes a category as Calibre's content server lists it", () => {
+    // From /ajax/categories on a Calibre 8 content server.
+    expect(calibreCategoryKey("tags")).toBe("74616773");
+    expect(calibreCategoryKey("series")).toBe("736572696573");
+    expect(calibreCategoryKey("authors")).toBe("617574686f7273");
   });
 });

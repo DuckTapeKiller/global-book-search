@@ -52,6 +52,15 @@ export function changeSnakeCase(book: Book): Record<string, unknown> {
   );
 }
 
+/**
+ * Book fields the plugin uses for itself, never written into a note's
+ * properties: search bookkeeping (the "_" fields of a global search result),
+ * the ISBN search flag and LibraryThing's ISBN sample.
+ */
+function isInternalBookField(key: string): boolean {
+  return key.startsWith("_") || key === "fromIsbnSearch" || key === "workIsbns";
+}
+
 export function applyDefaultFrontMatter(
   book: Book,
   frontmatter: FrontMatter | string,
@@ -62,10 +71,13 @@ export function applyDefaultFrontMatter(
       ? parseFrontMatter(frontmatter)
       : frontmatter;
 
+  const ownFields = Object.fromEntries(
+    Object.entries(book).filter(([key]) => !isInternalBookField(key)),
+  ) as Book;
   const bookData: Record<string, unknown> =
     keyType === DefaultFrontmatterKeyType.camelCase
-      ? { ...book }
-      : changeSnakeCase(book);
+      ? { ...ownFields }
+      : changeSnakeCase(ownFields);
 
   const result: Record<string, unknown> = { ...extraFrontMatter };
 

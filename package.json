@@ -1,6 +1,6 @@
 {
   "name": "global-book-search",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "Search for books in Google Books, Goodreads, Open Library and local Calibre libraries to create notes.",
   "homepage": "https://github.com/DuckTapeKiller/global-book-search",
   "main": "main.js",
@@ -53,7 +53,7 @@
     "@types/node": "^20.12.7",
     "esbuild": "0.26.0",
     "eslint": "^9.39.2",
-    "eslint-plugin-obsidianmd": "^0.5.1",
+    "eslint-plugin-obsidianmd": "^0.6.0",
     "gh-pages": "^6.3.0",
     "globals": "^17.0.0",
     "husky": "^9.0.11",

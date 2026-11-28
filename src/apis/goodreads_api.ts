@@ -1086,7 +1086,7 @@ export class GoodreadsApi implements BaseBooksApiImpl {
     // Tiers 1–4: get a parsed detail page from Goodreads or an archive.
     this.lastWorkId = "";
     const detail = await this.fetchDetail(book);
-    let result = detail ? mergeBookData(book, detail) : { ...book };
+    const result = detail ? mergeBookData(book, detail) : { ...book };
 
     // Goodreads keeps some editions without an ISBN, while its list of the
     // work's editions has a twin that carries one: the same publisher, pages,
