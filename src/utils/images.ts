@@ -85,7 +85,7 @@ export const canvasImageEncoder: ImageEncoder = async (data, from, to) => {
     bitmap = await createImageBitmap(
       new Blob([data], { type: IMAGE_MIME[from] }),
     );
-    const canvas = activeDocument.createElement("canvas");
+    const canvas = createEl("canvas");
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
     const context = canvas.getContext("2d");

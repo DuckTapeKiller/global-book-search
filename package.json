@@ -1,6 +1,6 @@
 {
   "name": "global-book-search",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Search for books in Google Books, Goodreads, Open Library and local Calibre libraries to create notes.",
   "homepage": "https://github.com/DuckTapeKiller/global-book-search",
   "main": "main.js",
@@ -23,7 +23,7 @@
   "license": "MIT",
   "engines": {
     "node": ">= 20",
-    "pnpm": "^9"
+    "pnpm": ">=9"
   },
   "scripts": {
     "dev": "node --experimental-json-modules esbuild.config.mjs",
